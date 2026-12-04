@@ -14,7 +14,7 @@ import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-HOST = ROOT / 'server/Aion.Host/bin/Debug/net10.0/Aion.Host.dll'
+HOST = ROOT / 'server/Aion.Host/bin/Debug/net11.0/Aion.Host.dll'
 
 
 def free_port():

@@ -23,7 +23,7 @@ except ImportError:
 
 
 def main():
-    assembly = ROOT / 'tests/Aion.Persistence.Checks/bin/Debug/net10.0/Aion.Persistence.Checks.dll'
+    assembly = ROOT / 'tests/Aion.Persistence.Checks/bin/Debug/net11.0/Aion.Persistence.Checks.dll'
     if os.environ.get('AION_ARTIFACTS_PATH'):
         assembly = ROOT / os.environ['AION_ARTIFACTS_PATH'] / 'bin/Aion.Persistence.Checks/debug/Aion.Persistence.Checks.dll'
     if not assembly.exists():

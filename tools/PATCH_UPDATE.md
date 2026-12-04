@@ -13,7 +13,7 @@ which only changes when you ask for it.
 - `research/local/archive-key-validated.json` — derived with `tools/probe_archive_keys.py`
 - `research/local/tooling/oodle-*/oodle-data-shared.dll` (or `oo2core_9_win64.dll`)
 - `research/local/tooling/mappings/*.usmap` for the client build
-- .NET 10 and Python 3.11+; `tools/WorldProbe` is built on demand (`CUE4PARSE_SKIP_NATIVE=true`)
+- .NET 11 and Python 3.11+; `tools/WorldProbe` is built on demand (`CUE4PARSE_SKIP_NATIVE=true`)
 
 ## Commands
 

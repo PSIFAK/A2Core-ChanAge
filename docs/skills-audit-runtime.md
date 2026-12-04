@@ -2,7 +2,7 @@
 
 Skills with `Fail` from `LearnableSkillCastAudit` (mastery roots, level 45). Regenerate: `dotnet test --filter LearnableSkillRuntimeAuditTests.Write_runtime_failure_report`.
 
-Total: **67**
+Total: **69**
 
 | Class | Id | Name | Reason |
 | --- | ---: | --- | --- |
@@ -19,7 +19,6 @@ Total: **67**
 | Gladiator | 11420000 | Smashing Blow | cast_refused:1 |
 | Templar | 12030000 | Desperate Strike | cast_refused:1 |
 | Templar | 12060000 | Punishing Strike | cast_refused:1 |
-| Templar | 12100000 | Shield Smite | no_damage |
 | Templar | 12130000 | Poach | no_damage |
 | Templar | 12240000 | Judgment | cast_refused:1 |
 | Templar | 12260000 | Defiance | cast_refused:1 |
@@ -29,6 +28,7 @@ Total: **67**
 | Templar | 12350000 | Warding Strike | no_damage |
 | Templar | 12430000 | Shield Rush | cast_refused:1 |
 | Assassin | 13040000 | Swift Slice | cast_refused:1 |
+| Assassin | 13060000 | Ambush | no_damage |
 | Assassin | 13070000 | Shadowstrike | no_damage |
 | Assassin | 13100000 | Savage Roar | no_damage |
 | Assassin | 13110000 | Savage Back Kick | cast_refused:1 |
@@ -45,7 +45,6 @@ Total: **67**
 | Ranger | 14050000 | Drill Dart | cast_refused:1 |
 | Ranger | 14080000 | Burst Arrow | cast_refused:1 |
 | Ranger | 14260000 | Defiance | cast_refused:1 |
-| Ranger | 14340000 | Tempest Shot | no_damage |
 | Sorcerer | 15050000 | Blaze | cast_refused:1 |
 | Sorcerer | 15090000 | Ice Chain | no_damage |
 | Sorcerer | 15100000 | Cold Wave | cast_refused:1 |
@@ -61,6 +60,7 @@ Total: **67**
 | Elementalist | 16340000 | Rapid Scattershot | no_damage |
 | Cleric | 17030000 | Discharge | cast_refused:1 |
 | Cleric | 17050000 | Divine Punishment | cast_refused:1 |
+| Cleric | 17070000 | Chain of Torment | no_damage |
 | Cleric | 17080000 | Debilitating Mark | cast_refused:1 |
 | Cleric | 17240000 | Defiance | cast_refused:1 |
 | Cleric | 17350000 | Condemnation | cast_refused:1 |
@@ -68,7 +68,9 @@ Total: **67**
 | Chanter | 18030000 | Bolt Crush | cast_refused:1 |
 | Chanter | 18050000 | Bursting Blow | cast_refused:1 |
 | Chanter | 18080000 | Wave Blow | cast_refused:1 |
+| Chanter | 18090000 | Rushing Smash | no_damage |
 | Chanter | 18100000 | Dark Crush | cast_refused:1 |
+| Chanter | 18150000 | Heat Wave Blow | no_damage |
 | Chanter | 18200000 | Defiance | cast_refused:1 |
 | Chanter | 18210000 | Tremor Crush | cast_refused:1 |
 | Chanter | 18290000 | Spinning Strike | no_damage |

@@ -62,7 +62,7 @@ Certificate choices for the account site (port 8780), exactly one:
 
 What install.sh does:
 
-1. Installs `dotnet-sdk-10.0`, `postgresql`, `python3`, `openssl`, `nodejs`, `npm`, `mingw-w64`, `cmake`, `git` (and `certbot` with `--domain`).
+1. Installs `dotnet-sdk-11.0`, `postgresql`, `python3`, `openssl`, `nodejs`, `npm`, `mingw-w64`, `cmake`, `git` (and `certbot` with `--domain`).
 2. Creates the `aion` service account and `/var/lib/aion` (state, data, database), `/etc/aion`
    (configuration, certificate), `/opt/aion` (published host, database tools).
 3. Unpacks the data archive into `/var/lib/aion/data`.

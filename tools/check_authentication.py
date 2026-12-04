@@ -43,8 +43,8 @@ def main():
     try:
         sql(f'REVOKE ALL ON DATABASE {name} FROM PUBLIC; GRANT CONNECT ON DATABASE {name} TO aion_app,aion_auth;', database=name)
         sql(migration_script(sorted((ROOT / 'database/migrations').glob('*.sql'))), database=name)
-        assembly = ROOT / 'tests/Aion.Authentication.Checks/bin/Debug/net10.0/Aion.Authentication.Checks.dll'
-        host_assembly = ROOT / 'server/Aion.Host/bin/Debug/net10.0/Aion.Host.dll'
+        assembly = ROOT / 'tests/Aion.Authentication.Checks/bin/Debug/net11.0/Aion.Authentication.Checks.dll'
+        host_assembly = ROOT / 'server/Aion.Host/bin/Debug/net11.0/Aion.Host.dll'
         if os.environ.get('AION_ARTIFACTS_PATH'):
             artifacts = ROOT / os.environ['AION_ARTIFACTS_PATH'] / 'bin'
             assembly = artifacts / 'Aion.Authentication.Checks/debug/Aion.Authentication.Checks.dll'

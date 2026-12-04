@@ -31,7 +31,7 @@ LOCAL = ROOT / 'research/local'
 OUTPUT = LOCAL / 'wardrobe'
 ENTRIES = LOCAL / 'game-catalog-v2/entries.jsonl'
 ASSETS = LOCAL / 'asset-catalog.sqlite'
-EXPORTER = ROOT / 'tools/WardrobeExport/bin/Release/net10.0/WardrobeExport.dll'
+EXPORTER = ROOT / 'tools/WardrobeExport/bin/Release/net11.0/WardrobeExport.dll'
 EXPORT_INPUTS = {
     'paks': 'G:/SteamLibrary/steamapps/common/AION2/Aion2/Content/Paks',
     'key': LOCAL / 'archive-key-validated.json',

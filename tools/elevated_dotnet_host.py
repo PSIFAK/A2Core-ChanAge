@@ -42,7 +42,7 @@ def start_elevated_host(dll, environment, directory):
     config = directory / 'dotnet-start.json'
     helper = Path(__file__).with_name('run_elevated_dotnet_host.ps1').resolve()
     settings = {k: v for k, v in environment.items()
-                if k.startswith(('Aion__', 'ConnectionStrings__'))}
+                if k.startswith(('Aion__', 'ConnectionStrings__')) or k in ('ASPNETCORE_ENVIRONMENT', 'AION_FLOW_LOG')}
     config.write_text(json.dumps({'dll': str(Path(dll).resolve()), 'environment': settings}),
                       encoding='utf-8')
     # Pass only a configuration path through UAC, never database credentials.

@@ -131,8 +131,16 @@ public static class NativeHandshake
     public const ushort WorldGreeting = 0x5E58, WorldGreetingV13 = 0x16FE,
         WorldReplyOpcode = 0xCB02, WorldReplyOpcodeV13 = 0x83A9;
 
+    /// <summary>
+    /// Steam build 27137957 (2026-12-04) greets with 0x4628 and expects 0xB2D2. Field orders from the client's
+    /// DevPacketData_GameServer_Handshake_RQ/RS reflection and serializers (IDA): RQ = u8 platform, varint country,
+    /// u8 binary, bool language pack, u8 shop, blob DER key, u8 language, i32 version; RS = i32 server version,
+    /// u16 result, i32 client version, i32 season offset, blob key, i32 ping threshold.
+    /// </summary>
+    public const ushort WorldGreeting27137957 = 0x4628, WorldReplyOpcode27137957 = 0xB2D2;
+
     public static bool IsWorldGreeting(ReadOnlySpan<byte> body) =>
-        body.Length >= 2 && (body[0] | body[1] << 8) is WorldGreeting or WorldGreetingV13;
+        body.Length >= 2 && (body[0] | body[1] << 8) is WorldGreeting or WorldGreetingV13 or WorldGreeting27137957;
 
     public static RsaPublicKey ReadGreeting(byte[] body, ushort expectedTag)
     {
@@ -150,10 +158,27 @@ public static class NativeHandshake
     /// </summary>
     public static RsaPublicKey ReadWorldGreeting(byte[] body) => ReadWorldGreeting(body, out _);
 
-    public static RsaPublicKey ReadWorldGreeting(byte[] body, out bool v13)
+    public static RsaPublicKey ReadWorldGreeting(byte[] body, out bool v13) => ReadWorldGreeting(body, out v13, out _);
+
+    public static RsaPublicKey ReadWorldGreeting(byte[] body, out bool v13, out bool steam27137957)
     {
         var reader = new PacketReader(body);
         var tag = reader.U16();
+        steam27137957 = false;
+        if (tag == WorldGreeting27137957)
+        {
+            _ = reader.U8();                          // platform
+            _ = ReadVarintString(reader);             // country
+            _ = reader.U8();                          // binary
+            _ = reader.U8();                          // unsupported language pack (bit-packed bool, one byte)
+            _ = reader.U8();                          // shop
+            var der27 = reader.Bytes();
+            _ = reader.U8();                          // language
+            _ = reader.I32();                         // version
+            v13 = true;
+            steam27137957 = true;
+            return ParsePublicKey(der27);
+        }
         if (tag == WorldGreetingV13)
         {
             // 2.0.13 magic: the body is the 2.0.13 Handshake_RQ layout only.
@@ -255,4 +280,10 @@ public static class NativeHandshake
             // 2.0.12 order (byte-verified 2026-11-18): ping, result, client version, season offset, server version, key.
             : NativeFraming.Frame(PacketWriter.Opcode(replyOpcode ?? WorldReplyOpcode).I32(60000).U16(0).I32(0).I32(-17).I32(0)
                 .Bytes(key.Encrypt(sessionKey, seeds, padding)).ToArray());
+
+    /// <summary>Framed 0xB2D2 (Steam build 27137957): server version, result, client version, season offset, key, ping threshold.</summary>
+    public static byte[] WorldReply27137957(RsaPublicKey key, ReadOnlySpan<byte> sessionKey, Func<int, byte[]>? seeds = null,
+        RsaPadding padding = RsaPadding.OaepSha1) =>
+        NativeFraming.Frame(PacketWriter.Opcode(WorldReplyOpcode27137957).I32(0).U16(0).I32(0).I32(0)
+            .Bytes(key.Encrypt(sessionKey, seeds, padding)).I32(60000).ToArray());
 }

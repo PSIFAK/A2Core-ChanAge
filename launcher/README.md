@@ -13,7 +13,7 @@ Design and evidence: `research/client-installer.md`.
 - `Aion.Launcher.Core/`: Steam metadata (libraryfolders.vdf, appmanifest, binary appinfo.vdf launch
   arguments), the supported-build reference and file checks/placement, GamePlatform.ini, hosts and
   firewall text, DNS redirect map parsing, the account API client. Cross-platform; tested by `tests/Aion.Launcher.Checks`.
-- `Aion.Launcher.BuildTool/`: console tool (net10.0, Linux-friendly) that signs in with Steam QR,
+- `Aion.Launcher.BuildTool/`: console tool (net11.0, Linux-friendly) that signs in with Steam QR,
   reads the latest public depot manifest from Steam, downloads the quick file set for SHA-256, and
   writes `supported-build.json` (manifest SHA-1 for other files). See **Regenerating supported-build.json**.
 - `AionLauncher/`: the WinForms app and its elevated helper modes.
@@ -167,7 +167,7 @@ scp "research/local/launcher-publish/A2Core Launcher.exe" "research/local/launch
 
 When the server moves to a new official Steam build:
 
-1. On a machine with the game in the Steam library, run (Linux or Windows with .NET 10):
+1. On a machine with the game in the Steam library, run (Linux or Windows with .NET 11):
 
    ```bash
    dotnet run --project launcher/Aion.Launcher.BuildTool -- \

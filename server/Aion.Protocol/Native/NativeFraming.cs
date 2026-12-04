@@ -159,7 +159,7 @@ public sealed class ClientFrameBacklog(Rc4 cipher, int capacity = 1024, bool det
     /// (0xD456 world login, 0x3602 ping) turns the RC4 off; anything else keeps the legacy cipher.
     /// </summary>
     static bool ClearWorldOpcode(ReadOnlySpan<byte> body) =>
-        body.Length >= 2 && (body[0] | body[1] << 8) is 0xD456 or 0x4BAF or 0x3602;
+        body.Length >= 2 && (body[0] | body[1] << 8) is 0xD456 or 0x4BAF or 0xBC27 or 0x3602;
 
     /// <summary>Deciphers and queues the frames; returns how many were dropped because the backlog was full.</summary>
     public int Add(IEnumerable<byte[]> bodies)

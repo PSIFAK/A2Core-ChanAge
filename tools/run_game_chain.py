@@ -324,7 +324,7 @@ def _run(args, parser):
 
 HOST_DLL = (ROOT / os.environ['AION_ARTIFACTS_PATH'] / 'bin/Aion.Host/debug/Aion.Host.dll'
             if os.environ.get('AION_ARTIFACTS_PATH') else
-            ROOT / "server/Aion.Host/bin/Debug/net10.0/Aion.Host.dll")
+            ROOT / "server/Aion.Host/bin/Debug/net11.0/Aion.Host.dll")
 
 
 BOOTSTRAP_PORT = 8087

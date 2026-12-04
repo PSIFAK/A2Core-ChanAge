@@ -442,7 +442,9 @@ public static class GamePackets
     /// <summary>0x2053 SelectCharacter_RS (2.0.13): dbid, server start, result, option, key, customizing, key, last pc.</summary>
     public static byte[] SelectCharacterWorldV13(int key, long dbId, int charKey, byte[]? customizingData = null,
         byte[]? optionData = null, long serverStartTime = 0, ushort opcode = 0x2053) =>
-        PacketWriter.Opcode(opcode).I64(dbId).I64(serverStartTime).U16(0)
+        WireContext.Steam27137957
+            ? SelectCharacterWorld27137957(key, dbId, charKey, customizingData, optionData, serverStartTime)
+            : PacketWriter.Opcode(opcode).I64(dbId).I64(serverStartTime).U16(0)
             .Bytes(optionData ?? [])
             .Varint(0)
             .Varint(charKey)
@@ -450,6 +452,37 @@ public static class GamePackets
             .Varint(key)
             .I32(0)
             .ToArray();
+
+    /// <summary>
+    /// 0x90CA SelectCharacter_RS (Steam build 27137957), client DevPacketData_GameServer_SelectCharacter_RS order:
+    /// varint key, u16 result, blob customizing, i64 dbid, blob option, skill customizing list (varint count of
+    /// i32, i32, u8), i32 last pc id, varint char key, i64 server start time.
+    /// </summary>
+    public static byte[] SelectCharacterWorld27137957(int key, long dbId, int charKey, byte[]? customizingData = null,
+        byte[]? optionData = null, long serverStartTime = 0) =>
+        PacketWriter.Opcode(0x90CA).Varint(key).U16(0)
+            .Bytes(PadCustomizing(customizingData ?? []))
+            .I64(dbId)
+            .Bytes(optionData is { Length: > 0 } ? optionData : OfficialOptionData())
+            .Varint(0)
+            .I32(0)
+            .Varint(charKey)
+            .I64(serverStartTime)
+            .ToArray();
+
+    /// <summary>
+    /// The option blob of the official 2.0.13 SelectCharacter_RS (captured as 0x61A0): u32 uncompressed size + zlib UTF-16
+    /// gameplay-settings JSON. Steam build 27137957 closes the connection on a select reply with an empty one.
+    /// </summary>
+    static byte[] OfficialOptionData()
+    {
+        var reader = new PacketReader(ClientSettingsBlob) { Offset = 4 };
+        return reader.Bytes();
+    }
+
+    /// <summary>The official select reply pads a version-12 customizing block to 350 bytes.</summary>
+    static byte[] PadCustomizing(byte[] customizing) =>
+        customizing.Length is > 0 and < 350 && customizing[0] == 12 ? [.. customizing, .. new byte[350 - customizing.Length]] : customizing;
 
     /// <summary>0x36EF SkillCustomizingUpdate_RS: result u16.</summary>
     public static byte[] SkillCustomizingUpdate(int result = 0) => PacketWriter.Opcode(0x36EF).U16(result).ToArray();
@@ -500,7 +533,10 @@ public static class GamePackets
     /// OBSERVED 26 B in ingame-3.a2p (#2224, #4926).
     /// </summary>
     public static byte[] ServerEnterMapPos(Vector3d position, int charKey = 0, int ticket = 0, int frame = 2, ushort result = 0) =>
-        PacketWriter.Opcode(0xd79e).Vec3(position).Varint(charKey).U16(result).I32(ticket).I32(frame).ToArray();
+        WireContext.Steam27137957
+            // 0x36C8 LoadComplete_RS (Steam build 27137957): result, position, char key, frame, enter-map ticket.
+            ? PacketWriter.Opcode(0x36C8).U16(result).Vec3(position).Varint(charKey).I32(frame).I32(ticket).ToArray()
+            : PacketWriter.Opcode(0xd79e).Vec3(position).Varint(charKey).U16(result).I32(ticket).I32(frame).ToArray();
 
     static void WriteSpawnDetailTail(PacketWriter w, int ascension = 1, MyCharacterAppear? a = null)
     {

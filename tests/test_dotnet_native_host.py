@@ -21,7 +21,7 @@ from tools.aion_protocol import encode_varint, lz4_block, split_frames
 from tools.probe_login_reply import RC4
 
 ROOT = Path(__file__).resolve().parents[1]
-HOST_DLL = ROOT / 'server/Aion.Host/bin/Debug/net10.0/Aion.Host.dll'
+HOST_DLL = ROOT / 'server/Aion.Host/bin/Debug/net11.0/Aion.Host.dll'
 
 
 def free_port():

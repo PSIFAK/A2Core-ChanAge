@@ -49,7 +49,7 @@ def main():
     if not 1024 <= args.port <= 65535:
         parser.error('Choose an unprivileged TCP port')
     credentials = json.loads((HOME / 'credentials.json').read_text())
-    assembly = ROOT / 'server/Aion.Host/bin/Debug/net10.0/Aion.Host.dll'
+    assembly = ROOT / 'server/Aion.Host/bin/Debug/net11.0/Aion.Host.dll'
     print(f'Account page: http://127.0.0.1:{args.port}', flush=True)
     child = subprocess.Popen(['dotnet', str(assembly)], cwd=ROOT / 'server/Aion.Host',
                              env=host_environment(credentials, port=args.port),

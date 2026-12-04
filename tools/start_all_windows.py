@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import shutil
@@ -27,7 +28,7 @@ from stop_file import clear_stop_file  # noqa: E402
 
 RUNTIME = ROOT / '.start-all' / 'runtime'
 SESSION = ROOT / '.start-all' / 'session.json'
-HOST_DLL = ROOT / 'server' / 'Aion.Host' / 'bin' / 'Debug' / 'net10.0' / 'Aion.Host.dll'
+HOST_DLL = ROOT / 'server' / 'Aion.Host' / 'bin' / 'Debug' / 'net11.0' / 'Aion.Host.dll'
 DEFAULT_POLICY = FIXTURES / 'policy-login-route-20261009-1230'
 CHAT_PORT = 8091
 ACCOUNT_PORT = 8780
@@ -42,13 +43,14 @@ def check_dotnet() -> int:
     try:
         result = subprocess.run(['dotnet', '--version'], capture_output=True, text=True, check=False, timeout=30)
     except FileNotFoundError:
-        _msg('[ERROR] .NET SDK not found. Install the .NET 10 SDK: https://dotnet.microsoft.com/download/dotnet/10.0')
+        _msg('[ERROR] .NET SDK not found. Install the .NET 11 SDK: https://dotnet.microsoft.com/download/dotnet/11.0')
         _msg('  Open a new terminal after installing.')
         return 1
     version = (result.stdout or result.stderr or '').strip().splitlines()[0] if result.returncode == 0 else ''
-    if not version.startswith('10.'):
-        _msg(f'[ERROR] .NET SDK 10.x required, found: {version or "unknown"}')
-        _msg('  Install the .NET 10 SDK: https://dotnet.microsoft.com/download/dotnet/10.0')
+    major = version.split('.')[0]
+    if not (major.isdigit() and int(major) >= 11):
+        _msg(f'[ERROR] .NET SDK 11.x or newer required, found: {version or "unknown"}')
+        _msg('  Install the .NET 11 SDK: https://dotnet.microsoft.com/download/dotnet/11.0')
         _msg('  Open a new terminal after installing.')
         return 1
     return 0
@@ -177,6 +179,8 @@ def check_fixtures() -> int:
 
 
 def find_ncguard_fixture() -> Path | None:
+    if os.environ.get('AION_SKIP_NCGUARD', '').lower() in ('1', 'true', 'yes'):
+        return None
     explicit = os.environ.get('AION_NCGUARD_FIXTURE')
     if explicit:
         path = Path(explicit)
@@ -263,16 +267,19 @@ def ncguard_host_env(runtime_dir: Path, fixture: Path) -> dict[str, str]:
     runtime_dir.mkdir(parents=True, exist_ok=True)
     stop_file = runtime_dir / 'ncguard-stop'
     clear_stop_file(stop_file)
+    # The native host plus the NCGuard TLS sink in one process: the Steam client reads its settings from
+    # mobileappconfig.g.nc.com on 443, and the sink hands those requests to the platform bootstrap only
+    # when both run in the same process (Program.cs); a separate sink answers 404 (NP:1706:...:404).
     return {
-        'ASPNETCORE_ENVIRONMENT': 'Development',
-        'Aion__LocalPort': '8782',
+        **native_host_env(runtime_dir),
+        # Per-connection journal of the native ports (research/local/logs/flow-*.log): exception text included.
+        'AION_FLOW_LOG': '1',
         'Aion__NcGuard__Port': '443',
         'Aion__NcGuard__FixtureFile': str(fixture.resolve()),
         'Aion__NcGuard__DataDirectory': str((runtime_dir / 'ncguard-state').resolve()),
         'Aion__NcGuard__Capture': 'false',
         'Aion__NcGuard__RewriteHosts': 'true',
         'Aion__NcGuard__StopFile': str(stop_file.resolve()),
-        'Aion__Platform__NccrMode': 'Json',
         'Aion__NcGuard__NccrMode': 'Json',
     }
 
@@ -320,12 +327,30 @@ def wait_ports(ports: list[int], timeout: float) -> int:
 
 
 def write_launch_scripts(runtime_dir: Path) -> bool:
-    """Write .cmd helpers under runtime_dir; return True if NCGuard env was written."""
+    """Write .cmd helpers under runtime_dir; return True if the host also serves NCGuard (443)."""
     runtime_dir.mkdir(parents=True, exist_ok=True)
     native_env = native_host_env(runtime_dir)
     write_env_file(runtime_dir / 'native-host.env', native_env)
     host_dir = HOST_DLL.parent
     native_cmd = runtime_dir / 'start-native.cmd'
+    # No separate NCGuard window: with a fixture the native host itself runs elevated with the sink.
+    (runtime_dir / 'start-ncguard.cmd').unlink(missing_ok=True)
+    ncguard = find_ncguard_fixture()
+    if ncguard:
+        write_env_file(runtime_dir / 'ncguard-host.env', ncguard_host_env(runtime_dir, ncguard))
+        native_cmd.write_text(
+            '@echo off\r\n'
+            'chcp 65001>nul\r\n'
+            f'cd /d "{ROOT}"\r\n'
+            'echo [A2Core] Login 3700, Game 13328, Bootstrap 8087, Chat 8091 + NCGuard TLS 443 (UAC required).\r\n'
+            f'python tools\\start_all_windows.py launch-ncguard "{runtime_dir.as_posix()}"\r\n'
+            'if errorlevel 1 echo The game host did not start.\r\n'
+            'echo Log: .start-all/runtime/ncguard-elevated/host.log\r\n'
+            'pause\r\n',
+            encoding='utf-8',
+        )
+        return True
+    (runtime_dir / 'ncguard-host.env').unlink(missing_ok=True)
     native_cmd.write_text(
         '@echo off\r\n'
         'chcp 65001>nul\r\n'
@@ -335,21 +360,7 @@ def write_launch_scripts(runtime_dir: Path) -> bool:
         'dotnet Aion.Host.dll\r\n',
         encoding='utf-8',
     )
-    ncguard = find_ncguard_fixture()
-    if ncguard:
-        write_env_file(runtime_dir / 'ncguard-host.env', ncguard_host_env(runtime_dir, ncguard))
-        nc_cmd = runtime_dir / 'start-ncguard.cmd'
-        nc_cmd.write_text(
-            '@echo off\r\n'
-            'chcp 65001>nul\r\n'
-            f'cd /d "{ROOT}"\r\n'
-            'echo [A2Core] Starting NCGuard TLS on 443 (UAC required)...\r\n'
-            f'python tools\\start_all_windows.py launch-ncguard "{runtime_dir.as_posix()}"\r\n'
-            'if errorlevel 1 echo NCGuard did not start.\r\n'
-            'pause\r\n',
-            encoding='utf-8',
-        )
-    return ncguard is not None
+    return False
 
 
 def launch_ncguard(runtime_dir: Path) -> int:
@@ -374,7 +385,7 @@ def launch_ncguard(runtime_dir: Path) -> int:
         return 1
     if wait_ports([443], 60):
         return 1
-    _msg('NCGuard is listening on 127.0.0.1:443 (elevated). Log: .start-all/runtime/ncguard-elevated/host.log')
+    _msg('Game host with NCGuard is listening on 127.0.0.1:443 (elevated). Log: .start-all/runtime/ncguard-elevated/host.log')
     return 0
 
 
@@ -397,25 +408,50 @@ def load_session() -> dict:
     return json.loads(SESSION.read_text(encoding='utf-8'))
 
 
-def stop_listeners(session: dict, *, stop_wait: float = 8.0) -> None:
+def stop_listeners(session: dict, *, stop_wait: float = 45.0) -> None:
     ports = [session.get('account_port'), session.get('native_http_port'),
              session.get('login_port'), session.get('game_port'),
              session.get('bootstrap_port'), session.get('chat_port')]
     ncguard_port = session.get('ncguard_port')
     if ncguard_port:
         ports.append(ncguard_port)
-    for port in {p for p in ports if isinstance(p, int)}:
+    ports = sorted({p for p in ports if isinstance(p, int)})
+    for port in ports:
         _kill_port_listeners(port)
-    # The elevated NCGuard host cannot be killed from a non-elevated shell.
-    # Touch the stop file it polls, wait for 443 to close, then remove the
-    # file so the next start-all is not shut down by the leftover.
+    # The elevated game host (native ports + NCGuard 443) cannot be killed from a non-elevated shell.
+    # Touch the stop file it polls and wait for its ports to close (it saves the world first), then
+    # remove the file so the next start-all is not shut down by the leftover.
     stop_file = RUNTIME / 'ncguard-stop'
-    if stop_file.parent.exists():
-        stop_file.touch(exist_ok=True)
-        port = ncguard_port if isinstance(ncguard_port, int) else 443
-        if not wait_port_closed(port, timeout=stop_wait):
-            _msg(f'[WARNING] Port {port} is still in use after the NCGuard stop signal.')
-        clear_stop_file(stop_file)
+    if not stop_file.parent.exists():
+        return
+    stop_file.touch(exist_ok=True)
+    deadline = time.monotonic() + stop_wait
+    remaining = [p for p in ports if not wait_port_closed(p, timeout=max(0.5, deadline - time.monotonic()))]
+    clear_stop_file(stop_file)
+    if not remaining:
+        return
+    _msg(f'[WARNING] Ports {remaining} are still in use after the stop signal; stopping the elevated host (UAC)...')
+    _kill_port_listeners_elevated(remaining)
+    still = [p for p in remaining if not wait_port_closed(p, timeout=10)]
+    if still:
+        _msg(f'[ERROR] Ports {still} are still in use. Stop the dotnet process in Task Manager (as administrator).')
+    else:
+        _msg('  Stopped. It was killed, so check that the hosts file has no leftover A2Core block.')
+
+
+def _kill_port_listeners_elevated(ports: list[int]) -> None:
+    if os.name != 'nt' or not ports:
+        return
+    script = (
+        f"$ports=@({','.join(str(p) for p in ports)}); "
+        "Get-NetTCPConnection -LocalPort $ports -State Listen -ErrorAction SilentlyContinue | "
+        "Select-Object -ExpandProperty OwningProcess -Unique | "
+        "ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }"
+    )
+    encoded = base64.b64encode(script.encode('utf-16-le')).decode('ascii')
+    command = ("Start-Process powershell.exe -Verb RunAs -Wait -WindowStyle Hidden "
+               f"-ArgumentList '-NoProfile -EncodedCommand {encoded}'")
+    subprocess.run(['powershell', '-NoProfile', '-Command', command], check=False)
 
 
 def _kill_port_listeners(port: int) -> None:

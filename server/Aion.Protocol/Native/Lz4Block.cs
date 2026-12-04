@@ -1,7 +1,10 @@
 namespace Aion.Protocol.Native;
 
 /// <summary>Raw LZ4 blocks (the 0xffff envelope). The encoder is the same naive matcher as
-/// tools/aion_protocol.py lz4_block_encode, so both produce identical bytes.</summary>
+/// tools/aion_protocol.py lz4_block_encode, so both produce identical bytes. It keeps the LZ4 end-of-block
+/// rules (no match starts in the last 12 bytes, the last 5 bytes are literals): the client decodes with
+/// LZ4_decompress_safe, which rejects a block whose match runs to the end (Steam build 27137957 dropped the
+/// connection on SelectCharacter_RS, whose tail is zeros, live 2026-12-04).</summary>
 public static class Lz4Block
 {
     public static byte[] Decode(ReadOnlySpan<byte> data, int expectedSize, int maxSize = 4 * 1024 * 1024)
@@ -53,7 +56,7 @@ public static class Lz4Block
         while (position < size)
         {
             var match = 0;
-            if (position + 4 <= size)
+            if (position + MinMatchDistanceFromEnd <= size)
             {
                 var candidate = data.Slice(position, 4);
                 var searchStart = Math.Max(0, position - 65535);
@@ -64,7 +67,7 @@ public static class Lz4Block
             if (match == 0) { position++; continue; }
             var literalLength = position - literalStart;
             var matchLength = 4;
-            while (position + matchLength < size && data[position + matchLength] == data[position - match + matchLength]) matchLength++;
+            while (position + matchLength < size - LastLiterals && data[position + matchLength] == data[position - match + matchLength]) matchLength++;
             w.U8(Math.Min(literalLength, 15) << 4 | Math.Min(matchLength - 4, 15));
             if (literalLength >= 15) Extension(w, literalLength);
             w.Raw(data[literalStart..position]);
@@ -82,6 +85,12 @@ public static class Lz4Block
         }
         return w.ToArray();
     }
+
+    /// <summary>LZ4 MFLIMIT: the last match starts at least 12 bytes before the end of the block.</summary>
+    const int MinMatchDistanceFromEnd = 12;
+
+    /// <summary>LZ4 LASTLITERALS: the last 5 bytes of a block are always literals.</summary>
+    const int LastLiterals = 5;
 
     static void Extension(PacketWriter w, int length)
     {

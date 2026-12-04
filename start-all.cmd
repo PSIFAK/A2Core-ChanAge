@@ -44,11 +44,12 @@ if "%NOBUILD%"=="0" (
   echo Skipping build ^(nobuild^).
 )
 
-if not exist "%ROOT%\server\Aion.Host\bin\Debug\net10.0\Aion.Host.dll" (
+if not exist "%ROOT%\server\Aion.Host\bin\Debug\net11.0\Aion.Host.dll" (
   echo [ERROR] Aion.Host.dll not found. Drop nobuild or run: dotnet build server/Aion.Host
   exit /b 3
 )
 
+if "%SKIPNCGUARD%"=="1" (set "AION_SKIP_NCGUARD=1") else (set "AION_SKIP_NCGUARD=")
 python "%ROOT%\tools\start_all_windows.py" prepare-launch
 if errorlevel 1 exit /b 4
 
@@ -62,13 +63,11 @@ echo Starting processes in separate windows...
 rem 1) Account site + API (8780)
 start "A2Core Account 8780" /d "%ROOT%" cmd /k "chcp 65001>nul && echo [A2Core] Account + API http://127.0.0.1:8780 && python tools\run_account_server.py"
 
-rem 2) Login + Game + Platform bootstrap + Chat (3700, 13328, 8087, 8091) - one Aion.Host process
+rem 2) Login + Game + Platform bootstrap + Chat (3700, 13328, 8087, 8091) - one Aion.Host process.
+rem    With an NCGuard fixture the same process also serves the TLS sink on 443 (elevated, UAC):
+rem    the Steam client's settings request on 443 needs the platform bootstrap in that process.
 start "A2Core Login Game Platform Chat" cmd /k call "%RUNTIME%\start-native.cmd"
-
-rem 3) NCGuard TLS sink (443), optional — launcher redirects NC hostnames here
-if "%SKIPNCGUARD%"=="0" if exist "%RUNTIME%\start-ncguard.cmd" (
-  start "A2Core NCGuard 443" cmd /k call "%RUNTIME%\start-ncguard.cmd"
-) else if "%SKIPNCGUARD%"=="0" (
+if "%SKIPNCGUARD%"=="0" if not exist "%RUNTIME%\ncguard-host.env" (
   echo [WARNING] NCGuard fixture not found; the launcher may not reach the game without skipncguard and your own fixture.
 )
 

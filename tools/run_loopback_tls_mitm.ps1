@@ -23,7 +23,7 @@ if ($DurationMinutes -lt 1 -or $DurationMinutes -gt 60) {
 $seconds = $DurationMinutes * 60
 if ($Backend -eq 'dotnet') {
     if ($TrustCa) { throw 'The .NET sink does not install a CA in the trust store.' }
-    $hostDll = 'server/Aion.Host/bin/Debug/net10.0/Aion.Host.dll'
+    $hostDll = 'server/Aion.Host/bin/Debug/net11.0/Aion.Host.dll'
     if (-not (Test-Path -LiteralPath $hostDll)) { throw 'Build server/Aion.Host/Aion.Host.csproj first.' }
     $sinkArgs = @($hostDll, '--Aion:LocalPort', '0', '--Aion:NcGuard:Port', "$Port",
         '--Aion:NcGuard:DataDirectory', 'research/local', '--Aion:NcGuard:DurationSeconds', "$seconds",

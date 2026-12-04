@@ -38,7 +38,7 @@
     .\tools\patch_update.ps1 -Extract -Force -Diff -BuildCatalog -Pack -Bundle aion-server-data-26728906.tar.gz
 
 .NOTES
-    Requires: .NET 10 (WorldProbe built or buildable), Python 3.11+, the archive key at
+    Requires: .NET 11 (WorldProbe built or buildable), Python 3.11+, the archive key at
     research/local/archive-key-validated.json and an Oodle DLL under research/local/tooling/.
 #>
 [CmdletBinding()]
@@ -175,7 +175,7 @@ function Resolve-Usmap {
 }
 
 function Resolve-WorldProbe {
-    $dll = Join-Path $Repo 'tools\WorldProbe\bin\Release\net10.0\WorldProbe.dll'
+    $dll = Join-Path $Repo 'tools\WorldProbe\bin\Release\net11.0\WorldProbe.dll'
     if (Test-Path $dll) { return $dll }
     Write-Warn 'WorldProbe not built; building tools/WorldProbe (Release).'
     $env:CUE4PARSE_SKIP_NATIVE = 'true'

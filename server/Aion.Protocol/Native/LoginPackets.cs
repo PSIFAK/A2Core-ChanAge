@@ -303,6 +303,14 @@ public sealed record ClientIdentity(string AuthnToken, string AccountSession = "
     /// </summary>
     public static ClientIdentity ParseWorld(ReadOnlySpan<byte> body)
     {
+        if (body.Length >= 2 && (body[0] | body[1] << 8) == 0xBC27)
+        {
+            foreach (var wide in new[] { false, true })
+                foreach (var reconnectByte in new[] { 0, 1 })
+                    if (TryWorldLayout27137957(body, wide, reconnectByte, out var identity27))
+                        return identity27;
+            throw new ProtocolException("Unsupported world login layout");
+        }
         if (body.Length < 2 || (body[0] | body[1] << 8) is not (0xD456 or 0x4BAF or 0x8CFD))
             throw new ProtocolException("Unexpected world login opcode");
         foreach (var order13 in new[] { true, false })
@@ -338,6 +346,35 @@ public sealed record ClientIdentity(string AuthnToken, string AccountSession = "
                 authn = ReadString(body, ref offset, wide);
                 offset += boolSize;                        // teleport/reconnect bits
             }
+            if (offset > body.Length || body[offset..].ContainsAnyExcept((byte)0)) return false;
+            if (!ValidAccountSession(account)) return false;
+            identity = new ClientIdentity(authn, account);
+            return true;
+        }
+        catch (Exception error) when (error is ProtocolException or ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Steam build 27137957 NPLogin_RQ (0xBC27), client DevPacketData_GameServer_NPLogin_RQ order:
+    /// 2nd_auth_token, i64 teleport_world_token, account_session_token, bool teleport_world, auth_provider_code,
+    /// bool reconnect, authn_token. The two bools are bit-packed; the second one may share the first one's byte.
+    /// </summary>
+    static bool TryWorldLayout27137957(ReadOnlySpan<byte> body, bool wide, int reconnectByte, out ClientIdentity identity)
+    {
+        identity = null!;
+        try
+        {
+            var offset = 2;
+            _ = ReadString(body, ref offset, wide);       // 2nd_auth_token
+            offset += 8;                                   // teleport_world_token
+            var account = ReadString(body, ref offset, wide);
+            offset += 1;                                   // teleport_world (bit byte)
+            _ = ReadString(body, ref offset, wide);       // auth_provider_code
+            offset += reconnectByte;                       // reconnect
+            var authn = ReadString(body, ref offset, wide);
             if (offset > body.Length || body[offset..].ContainsAnyExcept((byte)0)) return false;
             if (!ValidAccountSession(account)) return false;
             identity = new ClientIdentity(authn, account);

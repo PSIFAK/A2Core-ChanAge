@@ -168,10 +168,13 @@ public abstract class NativeListener(int port, ushort greetingTag, NativeOptions
             } while (frames.Count == 0);
             // A pinned Aion:ClientProtocol enforces its game greeting; auto follows the client.
             var greetingTagRead = frames[0].Length >= 2 ? frames[0][0] | frames[0][1] << 8 : 0;
-            if (greetingTagRead is NativeHandshake.GameGreeting or NativeHandshake.WorldGreeting or NativeHandshake.WorldGreetingV13)
+            if (greetingTagRead is NativeHandshake.GameGreeting or NativeHandshake.WorldGreeting or NativeHandshake.WorldGreetingV13
+                or NativeHandshake.WorldGreeting27137957)
             {
                 var pinned = NativeProtocolGate.RequiredGameGreeting(Options.ClientProtocol.Kind);
-                if (pinned is { } expected && greetingTagRead != expected)
+                // Steam build 27137957 speaks the 2.0.13 gameplay wire, so a 2.0.13 pin accepts its greeting too.
+                var pinnedAlias = pinned == NativeHandshake.WorldGreetingV13 && greetingTagRead == NativeHandshake.WorldGreeting27137957;
+                if (pinned is { } expected && greetingTagRead != expected && !pinnedAlias)
                 {
                     Logger.LogWarning("{Name} greeting 0x{Greeting:x4} rejected: Aion:ClientProtocol={Kind} requires 0x{Expected:x4}",
                         Name, greetingTagRead, Options.ClientProtocol.Kind, expected);
@@ -180,8 +183,9 @@ public abstract class NativeListener(int port, ushort greetingTag, NativeOptions
             }
             var modern = IsModernGreeting(frames[0]);
             var v13 = false;
+            var steam27137957 = false;
             var key = modern
-                ? NativeHandshake.ReadWorldGreeting(frames[0], out v13)
+                ? NativeHandshake.ReadWorldGreeting(frames[0], out v13, out steam27137957)
                 : NativeHandshake.ReadGreeting(frames[0], greetingTag);
             var sessionKey = RandomNumberGenerator.GetBytes(32);
             byte[] reply;
@@ -189,13 +193,18 @@ public abstract class NativeListener(int port, ushort greetingTag, NativeOptions
             if (modern)
             {
                 var replyOpcode = v13 ? NativeHandshake.WorldReplyOpcodeV13 : NativeHandshake.WorldReplyOpcode;
-                reply = NativeHandshake.WorldReply(key, sessionKey, v13: v13, replyOpcode: replyOpcode);
+                reply = steam27137957
+                    ? NativeHandshake.WorldReply27137957(key, sessionKey)
+                    : NativeHandshake.WorldReply(key, sessionKey, v13: v13, replyOpcode: replyOpcode);
                 WireContext.Current = v13 ? WireVersion.V213 : WireVersion.V212;
+                WireContext.Steam27137957 = steam27137957;
+                if (steam27137957) FlowLog.Event("client_build", "steam 27137957 (2.0.13 wire, new login opcodes)");
             }
             else
             {
                 reply = HandshakeReply(key, sessionKey);
                 WireContext.Current = WireVersion.V209;
+                WireContext.Steam27137957 = false;
             }
             await stream.WriteAsync(reply, connection.Token);
             var cipher = new Rc4(sessionKey);
@@ -581,10 +590,10 @@ public sealed class NativeGameListener(NativeOptions options, IServiceProvider s
                     if (header >= 0) FlowLog.Packet("C2S", (ushort)header, plain.Length);
                     if (!Options.Development)
                     {
-                        if (header is 0x3613 or 0xD456 or 0x4BAF or 0x8CFD)
+                        if (header is 0x3613 or 0xD456 or 0x4BAF or 0x8CFD or 0xBC27)
                         {
                             if (authenticated) { Logger.LogInformation("Native game closed: replay_rejected"); return; }
-                            var worldLogin = header is 0xD456 or 0x4BAF or 0x8CFD;
+                            var worldLogin = header is 0xD456 or 0x4BAF or 0x8CFD or 0xBC27;
                             ClientIdentity identity;
                             try { identity = header == 0x3613 ? ClientIdentity.Parse(plain, game: true) : ClientIdentity.ParseWorld(plain); }
                             catch (ProtocolException error)

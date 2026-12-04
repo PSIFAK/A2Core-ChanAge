@@ -149,6 +149,10 @@ def lz4_block_encode(data):
     extended length bytes, literal bytes, a two-byte little-endian match
     offset, and optional match-length extension bytes. This is a
     correctness-first encoder; it does not optimize the compression ratio.
+
+    It keeps the LZ4 end-of-block rules (no match starts in the last 12 bytes,
+    the last 5 bytes are literals): the client decodes with LZ4_decompress_safe,
+    which rejects a block whose match runs to the end.
     """
     data = bytes(data)
     out = bytearray()
@@ -165,7 +169,7 @@ def lz4_block_encode(data):
 
     while position < size:
         match = None
-        if position + 4 <= size:
+        if position + 12 <= size:
             candidate = data[position:position + 4]
             search_start = max(0, position - 65535)
             found = data.rfind(candidate, search_start, position)
@@ -176,7 +180,7 @@ def lz4_block_encode(data):
             continue
         literal_length = position - literal_start
         match_length = 4
-        while position + match_length < size and \
+        while position + match_length < size - 5 and \
                 data[position + match_length] == data[position - match + match_length]:
             match_length += 1
         token = (min(literal_length, 15) << 4) | min(match_length - 4, 15)

@@ -20,8 +20,8 @@ public sealed class HostIntegrationTests : IAsyncLifetime
         repoRoot = FindRepoRoot();
         loginPort = FreePort();
         gamePort = FreePort();
-        var dll = Path.Combine(repoRoot, "server/Aion.Host/bin/Release/net10.0/Aion.Host.dll");
-        if (!File.Exists(dll)) dll = Path.Combine(repoRoot, "server/Aion.Host/bin/Debug/net10.0/Aion.Host.dll");
+        var dll = Path.Combine(repoRoot, "server/Aion.Host/bin/Release/net11.0/Aion.Host.dll");
+        if (!File.Exists(dll)) dll = Path.Combine(repoRoot, "server/Aion.Host/bin/Debug/net11.0/Aion.Host.dll");
         if (!File.Exists(dll)) return;
         var localHttp = FreePort();
         host = Process.Start(new ProcessStartInfo

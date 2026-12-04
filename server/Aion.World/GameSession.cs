@@ -398,7 +398,7 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
             case 0x3613: return await GameLoginAsync(plain, now, ct);
             // 2.0.12/2.0.13 game-port NPLogin (0xD456 and the 0x4BAF/0x8CFD aliases) carries the same
             // grant as 0x3613; without these the client hangs on the server list after "Enter Server".
-            case 0xD456 or 0x4BAF or 0x8CFD:
+            case 0xD456 or 0x4BAF or 0x8CFD or 0xBC27:   // 0xBC27: Steam build 27137957
                 return await GameLoginAsync(plain, now, ct);
             case 0x3619:
             {
@@ -416,9 +416,11 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
             case 0x3C4F: return await SelectWorldAsync(plain, now, ct);   // 2.0.12 SelectCharacter_RQ
             case 0x83A9: return await SelectWorldV13Async(plain, now, ct, order13: false);
             case 0xC4F6: return await SelectWorldV13Async(plain, now, ct, order13: true);
+            case 0x2420 when WireContext.Steam27137957: return await SelectWorldV13Async(plain, now, ct, order13: true, steam27137957: true);
             case 0x3622: return await LoadCompleteAsync(plain, now, ct);
             case 0xB24E: return await LoadCompleteWorldAsync(plain, now, ct);   // 2.0.12 LoadComplete_RQ
             case 0x6AF4: return await LoadCompleteV13Async(plain, now, ct);
+            case 0x9A1E when WireContext.Steam27137957: return await LoadCompleteV13Async(plain, now, ct);
             case 0x3630:
                 // Logout_RQ (in-game Exit). Save first: the client disconnects on the reply.
                 await FlushDeferredPersistenceAsync(now, ct);
@@ -1754,16 +1756,26 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
     }
 
     /// <summary>0x83A9 / 0xC4F6 SelectCharacter_RQ (2.0.13), answered with the compressed 0x2053.</summary>
-    async Task<List<byte[]>> SelectWorldV13Async(byte[] plain, long now, CancellationToken ct, bool order13)
+    async Task<List<byte[]>> SelectWorldV13Async(byte[] plain, long now, CancellationToken ct, bool order13, bool steam27137957 = false)
     {
         var reader = new PacketReader(plain) { Offset = 2 };
         int x, y, z, mapId;
         uint key;
         try
         {
-            x = reader.I32(); y = reader.I32(); z = reader.I32();
-            if (order13) { key = reader.Varint(); mapId = reader.I32(); }
-            else { mapId = reader.I32(); key = reader.Varint(); }
+            if (steam27137957)
+            {
+                // 0x2420 (Steam build 27137957, DevPacketData_GameServer_SelectCharacter_RQ): key, pos, map id.
+                key = reader.Varint();
+                x = reader.I32(); y = reader.I32(); z = reader.I32();
+                mapId = reader.I32();
+            }
+            else
+            {
+                x = reader.I32(); y = reader.I32(); z = reader.I32();
+                if (order13) { key = reader.Varint(); mapId = reader.I32(); }
+                else { mapId = reader.I32(); key = reader.Varint(); }
+            }
         }
         catch (ProtocolException) { return []; }
         var legacy = new PacketWriter().U16(0x361f).Varint(key).I32(mapId).Vec3(new Vector3d(x, y, z)).ToArray();
@@ -1782,7 +1794,8 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
             v213DeferEnvObjectSpawns = true;
             var all = await LoadCompleteAsync(new PacketWriter().U16(0x3622).I32((int)key).Zeros(12).ToArray(), now, ct);
             v213DeferEnvObjectSpawns = false;
-            all.Add(GamePackets.ClientSettings(playerKey, state.WireId, state.Appearance));
+            // 0x61A0 has no packet class in Steam build 27137957 (no opcode getter returns it): not sent there.
+            if (!WireContext.Steam27137957) all.Add(GamePackets.ClientSettings(playerKey, state.WireId, state.Appearance));
             all.Add(GamePackets.NcGuardData());
             all.AddRange(ModernEntryPackets(now));
             all.RemoveAll(b => b.Length >= 2 && (b[0] | b[1] << 8) == 0x3623);
@@ -1797,6 +1810,27 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
             spawn = spawn.OrderBy(SpawnPriority).ToList();
             var extras = replies.Where(b => b.Length >= 2 && (b[0] | b[1] << 8) is 0x8d44 or 0x3621).ToList();
             replies.Clear();
+            // Steam build 27137957 waits for SelectCharacter_RS (compressed 0x90CA) before it loads the map; without it
+            // the client stays on the loading screen and drops back to the login screen (live 2026-12-04 14:52).
+            if (WireContext.Steam27137957)
+            {
+                // The client closed the connection 15 ms after SelectCharacter_RS when the 2.0.13 state burst followed it
+                // (live 2026-12-04 15:02:47). Minimal entry for this build: the select reply and PrepareEnterMap only; the
+                // state burst and the lists go out after LoadComplete_RQ (0x9A1E) with the spawn burst.
+                var prepare = extras.FirstOrDefault(b => b.Length >= 2 && (b[0] | b[1] << 8) == 0x3621);
+                replies.Add(world);
+                if (prepare is not null) replies.Add(prepare);
+                var late = new List<byte[]>();
+                late.AddRange(stage1.Where(b => b.Length >= 2 && (b[0] | b[1] << 8) != 0xe25a));
+                late.AddRange(extras.Where(b => b.Length >= 2 && (b[0] | b[1] << 8) == 0x8d44));
+                late.AddRange(lists);
+                late.AddRange(spawn);
+                deferredEntry = null;
+                deferredPrepare = null;
+                deferredSpawn = late;
+                nextSpawnAt = 0;
+                return replies;
+            }
             replies.AddRange(stage1);
             replies.AddRange(extras.Where(b => b.Length >= 2 && (b[0] | b[1] << 8) == 0x8d44));
             deferredEntry = lists.Count > 0 ? lists : null;
@@ -3428,6 +3462,16 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
 
     public async Task<List<byte[]>> TickAsync(long now, CancellationToken ct = default)
     {
+        var ticked = await TickCoreAsync(now, ct);
+        // Steam build 27137957 closes the connection when world traffic (NPC/bot moves 0x371c/0x371d and the like) reaches
+        // it between SelectCharacter_RS and its LoadComplete_RQ (live 2026-12-04 15:26/15:43). Hold it back until then.
+        if (WireContext.Steam27137957 && v213AwaitingLoadComplete)
+            ticked.RemoveAll(b => b.Length < 2 || (b[0] | b[1] << 8) is not (0x3603 or 0xe25a or 0x3621));
+        return ticked;
+    }
+
+    async Task<List<byte[]>> TickCoreAsync(long now, CancellationToken ct)
+    {
         lastNow = now;
         batchAchievementCountUpdates = true;
         achievementCountBatch.Clear();
@@ -3443,7 +3487,8 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
             replies.Add(prepare);
             deferredPrepare = null;
         }
-        else if (deferredEntry is null && deferredPrepare is null && deferredSpawn is { Count: > 0 } burst)
+        else if (deferredEntry is null && deferredPrepare is null && deferredSpawn is { Count: > 0 } burst
+            && !(WireContext.Steam27137957 && v213AwaitingLoadComplete))
         {
             if (nextSpawnAt == 0) nextSpawnAt = now + 12000;
             else if (now >= nextSpawnAt)
@@ -3846,7 +3891,7 @@ public sealed partial class GameSession(GameData data, GameSessionOptions option
     public static (string AccountSid, string Guid) LoginIdentity(byte[] body)
     {
         var opcode = body.Length >= 2 ? body[0] | body[1] << 8 : 0;
-        if (opcode is 0xD456 or 0x4BAF or 0x8CFD)
+        if (opcode is 0xD456 or 0x4BAF or 0x8CFD or 0xBC27)
         {
             try
             {

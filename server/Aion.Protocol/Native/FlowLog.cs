@@ -85,6 +85,13 @@ public static class FlowLog
     public static string Name(ushort opcode) => opcode switch
     {
         0x16FE => "Handshake_RQ_v3",
+        0x4628 => "Handshake_RQ_27137957",
+        0xB2D2 => "Handshake_RS_27137957",
+        0xBC27 => "NPLogin_RQ_27137957",
+        0x2420 => "SelectCharacter_RQ_27137957",
+        0x90CA => "SelectCharacter_RS_27137957",
+        0x9A1E => "LoadComplete_RQ_27137957",
+        0x36C8 => "LoadComplete_RS_27137957",
         0x83A9 => "Handshake_RS_v3/SelectCharacter",
         0x8CFD => "NPLogin_RQ_v3",
         0x3615 => "Login_RS",

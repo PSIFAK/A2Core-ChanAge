@@ -1,6 +1,6 @@
 # A2Core Client Editor
 
-Windows desktop tool (`editor/AionClientEditor`) for editing the supported AION2 Global client build (**Steam build 25767555**, manifest `1699273097574069541`) while keeping the shipped paks untouched. It mirrors the launcher stack (.NET 10, WinForms, single-file publish) and reuses the shared mount helper in `tools/AionClientProbe` (same AES + Oodle + usmap path as `tools/WorldProbe`).
+Windows desktop tool (`editor/AionClientEditor`) for editing the supported AION2 Global client build (**Steam build 25767555**, manifest `1699273097574069541`) while keeping the shipped paks untouched. It mirrors the launcher stack (.NET 11, WinForms, single-file publish) and reuses the shared mount helper in `tools/AionClientProbe` (same AES + Oodle + usmap path as `tools/WorldProbe`).
 
 ## Requirements
 

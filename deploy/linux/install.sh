@@ -54,13 +54,13 @@ REG_ARGS=()
 
 if [[ $SKIP_PACKAGES -eq 0 ]]; then
   apt-get update
-  apt-get install -y dotnet-sdk-10.0 postgresql python3 openssl nodejs make mingw-w64 cmake git
+  apt-get install -y dotnet-sdk-11.0 postgresql python3 openssl nodejs make mingw-w64 cmake git
   command -v npm &>/dev/null || apt-get install -y npm
   [[ $TLS != letsencrypt ]] || apt-get install -y certbot
   [[ -z $CF_CREDS ]] || apt-get install -y python3-certbot-dns-cloudflare
   [[ $SNI_PROXY -eq 0 ]] || apt-get install -y nginx libnginx-mod-stream
 fi
-dotnet --list-sdks | grep -q '^10\.' || { echo ".NET 10 SDK missing (dotnet-sdk-10.0)" >&2; exit 1; }
+dotnet --list-sdks | grep -qE '^(1[1-9]|[2-9][0-9])\.' || { echo ".NET 11+ SDK missing (dotnet-sdk-11.0)" >&2; exit 1; }
 PG_BIN="$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)"
 [[ -x "$PG_BIN/postgres" ]] || { echo "PostgreSQL server binaries missing" >&2; exit 1; }
 command -v npm &>/dev/null || { echo "npm missing (nodejs, npm)" >&2; exit 1; }

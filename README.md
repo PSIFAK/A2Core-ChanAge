@@ -23,7 +23,7 @@ account and starts it against your server.
 ## Requirements
 
 - Windows 10/11 (local server and launcher) or Ubuntu 26.04 (public server)
-- .NET 10 SDK, Python 3.11+, Node.js LTS with npm, PostgreSQL
+- .NET 11 SDK, Python 3.11+, Node.js LTS with npm, PostgreSQL
 - A Steam account that owns AION2
 
 ## What is included
@@ -40,7 +40,7 @@ Not included: the client archive key. You only need it to extract new or updated
 
 | Folder | Contents |
 |---|---|
-| `server/` | The .NET 10 host: account site and API, platform bootstrap, login (3700), game (13328), chat, NCGuard sink. `Aion.World` is the game logic, `Aion.Protocol` the packet layer. |
+| `server/` | The .NET 11 host: account site and API, platform bootstrap, login (3700), game (13328), chat, NCGuard sink. `Aion.World` is the game logic, `Aion.Protocol` the packet layer. |
 | `launcher/` | The Windows launcher (WinForms, single-file exe). See `launcher/README.md`. |
 | `editor/` | A2Core Client Editor (WinForms): edit client tables and build patch paks. See `docs/tools/CLIENT_EDITOR.md`. |
 | `deploy/linux/` | `install.sh` / `update.sh` and systemd units for an Ubuntu server. See `deploy/linux/README.md`. |
@@ -76,7 +76,7 @@ same).
 
 ## Run locally on Windows (development)
 
-Requirements: .NET 10 SDK, Python 3.11+, Node.js LTS with npm (https://nodejs.org/; used to build the web pages), and a PostgreSQL build (see `tools/postgres_dev.py`, or set `AION_PG_BIN`).
+Requirements: .NET 11 SDK, Python 3.11+, Node.js LTS with npm (https://nodejs.org/; used to build the web pages), and a PostgreSQL build (see `tools/postgres_dev.py`, or set `AION_PG_BIN`).
 
 1. Clone this branch: `git clone https://github.com/Artezianec/A2Core-ChanAge`
 2. Download `aion-server-data.tar.gz` from the [v1.0.1 release](https://github.com/Artezianec/A2Core-ChanAge/releases/tag/v1.0.1)
@@ -93,7 +93,7 @@ Requirements: .NET 10 SDK, Python 3.11+, Node.js LTS with npm (https://nodejs.or
 Server settings live in `server/Aion.Host/appsettings.json`; see `docs/SERVER_CONFIGURATION.md`. No keys or passwords are
 shipped: connection strings and secrets are empty and must be provided by you (environment variables or a local override).
 
-## Build the launcher for your server (Windows, .NET 10 SDK)
+## Build the launcher for your server (Windows, .NET 11 SDK)
 
 1. Edit `launcher/launcher.json`: `accountUrl` (`https://<your server>:8780`, or `http://127.0.0.1:8780` for a loopback-only host), `serverAddress` (its IPv4), `name`.
    It is embedded at build time; a `launcher.json` next to the exe overrides it.

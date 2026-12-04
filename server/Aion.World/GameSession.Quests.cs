@@ -58,7 +58,8 @@ public sealed partial class GameSession
         var replies = new List<byte[]> { GamePackets.QuestList(wires) };
         var cleared = questLog.All.Where(q => q.Status >= QuestLog.Rewarded && IsJournalQuest(q.Code)).Select(Wire).ToList();
         if (cleared.Count > 0)
-            replies.Add(GamePackets.QuestCompleteByItemUse(cleared));
+            // 0x8FBC has no packet class in Steam build 27137957 (its QuestCompleteByItemUse_NT is 0xE504, layout unverified).
+            if (!WireContext.Steam27137957) replies.Add(GamePackets.QuestCompleteByItemUse(cleared));
         foreach (var record in questLog.All.Where(q => q.Status == QuestLog.Rewarded && IsJournalQuest(q.Code)))
             replies.Add(GamePackets.QuestAdd(Wire(record)));
         return replies;

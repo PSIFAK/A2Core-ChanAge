@@ -21,7 +21,7 @@ from tools.lime_service import parse_stomp, stomp_frame
 ROOT = Path(__file__).resolve().parents[1]
 HOST_DLL = (ROOT / os.environ['AION_ARTIFACTS_PATH'] / 'bin/Aion.Host/debug/Aion.Host.dll'
             if os.environ.get('AION_ARTIFACTS_PATH') else
-            ROOT / 'server/Aion.Host/bin/Debug/net10.0/Aion.Host.dll')
+            ROOT / 'server/Aion.Host/bin/Debug/net11.0/Aion.Host.dll')
 
 
 def free_port():

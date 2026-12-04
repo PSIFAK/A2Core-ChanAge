@@ -174,8 +174,8 @@ public sealed class QaBotPostgresIntegrationTests : IAsyncLifetime
     static string HostDll()
     {
         var root = FindRepoRoot();
-        var release = Path.Combine(root, "server/Aion.Host/bin/Release/net10.0/Aion.Host.dll");
-        var debug = Path.Combine(root, "server/Aion.Host/bin/Debug/net10.0/Aion.Host.dll");
+        var release = Path.Combine(root, "server/Aion.Host/bin/Release/net11.0/Aion.Host.dll");
+        var debug = Path.Combine(root, "server/Aion.Host/bin/Debug/net11.0/Aion.Host.dll");
         return File.Exists(release) ? release : debug;
     }
 
