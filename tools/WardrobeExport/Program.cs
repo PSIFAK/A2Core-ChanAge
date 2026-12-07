@@ -1,3 +1,4 @@
+using CUE4Parse.MappingsProvider;
 using System.Text.Json;
 using CUE4Parse.Compression;
 using CUE4Parse.Encryption.Aes;
@@ -35,6 +36,15 @@ if (File.Exists(detexPath)) DetexHelper.Initialize(detexPath);
 using var provider = new DefaultFileProvider(args[0], SearchOption.AllDirectories,
     new VersionContainer(EGame.GAME_Aion2), StringComparer.OrdinalIgnoreCase);
 provider.MappingsContainer = new FileUsmapTypeMappingsProvider(args[3]);
+// The AION2-5.3.2.0 usmap records the static array PhysicalMaterialMap[EPhysicalMaterialMaskColor::MAX] (8 slots) with
+// ArrayDim 1, which shifts every later unversioned property index: material instances then read nothing (no Parent,
+// no texture parameters) and the meshes came out untextured. Widen it back to 8 slots.
+foreach (var type in new[] {"MaterialInstance", "Material"})
+    WidenStaticArray(provider.MappingsContainer.MappingsForGame!, type, "PhysicalMaterialMap", 8);
+// The same usmap lists 30 MaterialInstanceBasePropertyOverrides properties; the client serializes five more bools
+// ahead of BlendMode (MI_GF_ER_0006_LT: OpacityMaskClipValue 0.333 at index 22, not 17), so BasePropertyOverrides
+// and everything after it misread. Insert placeholder bools there.
+InsertPlaceholders(provider.MappingsContainer.MappingsForGame!, "MaterialInstanceBasePropertyOverrides", 30, "BlendMode", 5);
 provider.Initialize();
 provider.SubmitKey(new FGuid(), new FAesKey(keyReport.RootElement.GetProperty("key_hex").GetString()!));
 provider.PostMount();
@@ -262,3 +272,29 @@ if (Directory.Exists(scratch)) Directory.Delete(scratch, true);
 var report = Path.Combine(root, $"export-report-{DateTime.Now:yyyyMMdd-HHmmss}.json");
 File.WriteAllText(report, JsonSerializer.Serialize(new {written, skipped, failures}, new JsonSerializerOptions {WriteIndented = true}));
 Console.WriteLine($"Done: {written} written, {skipped} kept, {failures.Count} failed. Report: {report}");
+
+static void WidenStaticArray(TypeMappings mappings, string type, string property, int dim)
+{
+    if (!mappings.Types.TryGetValue(type, out var old)) return;
+    var list = Enumerable.Range(0, old.PropertyCount).Select(i => old.Properties[i]).ToList();
+    if (list.FirstOrDefault(p => p.Name == property) is not { ArraySize: 1 }) return;
+    var properties = new Dictionary<int, PropertyInfo>();
+    foreach (var info in list)
+    {
+        var count = info.Name == property ? dim : info.ArraySize ?? 1;
+        if (info.Index != 0 && info.Name != property) continue;
+        for (var j = 0; j < count; j++) properties[properties.Count] = new PropertyInfo(j, info.Name, info.MappingType, count);
+    }
+    mappings.Types[type] = new Struct(old.Context, old.Name, old.SuperType, properties, properties.Count);
+}
+
+static void InsertPlaceholders(TypeMappings mappings, string type, int expectedCount, string before, int count)
+{
+    if (!mappings.Types.TryGetValue(type, out var old) || old.PropertyCount != expectedCount) return;
+    var list = Enumerable.Range(0, old.PropertyCount).Select(i => old.Properties[i]).ToList();
+    var at = list.FindIndex(p => p.Name == before);
+    if (at < 0) return;
+    list.InsertRange(at, Enumerable.Range(0, count).Select(i => new PropertyInfo(0, $"Unknown_{before}_{i}", new PropertyType("BoolProperty"), 1)));
+    var properties = list.Select((p, i) => (p, i)).ToDictionary(x => x.i, x => x.p);
+    mappings.Types[type] = new Struct(old.Context, old.Name, old.SuperType, properties, properties.Count);
+}

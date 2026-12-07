@@ -30,7 +30,7 @@ public sealed partial class Aion2DatFileEncryption
 
         var decrypted = encrypted.Decrypt(key);
         var output = new byte[header.RawSize];
-        var written = LZ4Codec.Decode(decrypted.AsSpan(0x20, header.PackedSize), output);
+        var written = DecodePayload(decrypted, header.PackedSize, output);
         if (written != output.Length)
             throw new ParserException($"AION2 L10N LZ4 decode failed ({written}/{output.Length})");
 

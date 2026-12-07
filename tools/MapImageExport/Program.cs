@@ -3,6 +3,7 @@ using CUE4Parse.Compression;
 using CUE4Parse.Encryption.Aes;
 using CUE4Parse.FileProvider;
 using CUE4Parse.GameTypes.Aion2.Objects;
+using CUE4Parse.MappingsProvider;
 using CUE4Parse.MappingsProvider.Usmap;
 using CUE4Parse.UE4.Assets.Exports.Texture;
 using CUE4Parse.UE4.Objects.Core.Misc;
@@ -76,10 +77,47 @@ JObject DataFile(string path, bool mapData)
     return JObject.FromObject(table);
 }
 
+// The 5.3.2.0 usmap predates data version 2.0.14 (Steam build 27137957), which reshaped MapTableItem: GroupName is gone,
+// a second ERace enum follows WorldServerType, and one more bool, an EArenaMatchingContentsType enum and four more bools
+// close the row (checked against all 746 rows of the 2.0.14 Map.dat, 2026-12-04). When the usmap layout fails to read,
+// retry with that one.
+JArray MapTable()
+{
+    const string path = "AION2/Content/Data/Table/Map.dat";
+    try { return (JArray)DataFile(path, false)["Properties"]!["Data"]!; }
+    catch (CUE4Parse.UE4.Exceptions.ParserException) when (PatchMapTableItem())
+    {
+        Console.WriteLine("Map.dat: usmap layout failed, using the data 2.0.14 MapTableItem layout");
+        return (JArray)DataFile(path, false)["Properties"]!["Data"]!;
+    }
+}
+
+bool PatchMapTableItem()
+{
+    var types = provider.MappingsContainer!.MappingsForGame!.Types;
+    var old = types["MapTableItem"];
+    var byName = Enumerable.Range(0, old.PropertyCount).Select(i => old.Properties[i]).ToDictionary(p => p.Name);
+    if (!byName.ContainsKey("GroupName")) return false;
+    var enumType = byName["MapRace"].MappingType;
+    var boolType = byName["bCanAutoBattle"].MappingType;
+    var layout = new List<(string Name, PropertyType Type)>();
+    void Keep(params string[] names) { foreach (var n in names) layout.Add((n, byName[n].MappingType)); }
+    Keep("ID", "Name", "BaseDir", "BaseMapId", "EntranceName", "Desc", "DescLong", "JournalBackground", "Filename",
+        "MapType", "MapRace", "WorldServerType");
+    layout.Add(("Unknown_Race", enumType));
+    Keep("DefaultSubzoneID", "TODPatternName", "CameraCustom", "bCanAutoBattle", "bCanAssist", "bShowFieldEventEntryIcon");
+    layout.Add(("bUnknown0", boolType));
+    layout.Add(("ArenaMatchingContentsType", enumType));
+    for (var i = 1; i <= 4; i++) layout.Add(($"bUnknown{i}", boolType));
+    var properties = layout.Select((p, i) => (i, p)).ToDictionary(x => x.i, x => new PropertyInfo(0, x.p.Name, x.p.Type, 1));
+    types["MapTableItem"] = new Struct(old.Context, old.Name, old.SuperType, properties, properties.Count);
+    return true;
+}
+
 void Export(string outDir, string? basesPath)
 {
     var mapIds = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
-    foreach (var row in (JArray)DataFile("AION2/Content/Data/Table/Map.dat", false)["Properties"]!["Data"]!)
+    foreach (var row in MapTable())
         mapIds.TryAdd((string)row["Name"]!, (long)row["ID"]!["Value"]!);
     var tilePattern = new Regex(@"^AION2/Content/UI/Map/WorldMap/(?<folder>[^/]+)/Res/(?<name>[^/]+)_(?<i>\d\d)_(?<j>\d\d)\.uasset$", RegexOptions.IgnoreCase);
     var tilesByFolder = provider.Files.Keys.Select(k => tilePattern.Match(k))

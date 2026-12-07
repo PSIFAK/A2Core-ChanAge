@@ -249,7 +249,14 @@ def native_host_env(runtime_dir: Path) -> dict[str, str]:
         'Aion__Platform__PolicyFile': str((DEFAULT_POLICY / 'app-policy.json').resolve()),
         'Aion__Platform__RequestLog': str((runtime_dir / 'bootstrap-requests.jsonl').resolve()),
         'Aion__Platform__NccrMode': 'Json',
+        # The launcher writes this file before every token launch (no Steam): the host redeems its
+        # launch authorization into the client's game ticket on authn_token.
+        'Aion__Platform__LaunchAuthorizationFile': str((runtime_dir / 'launch-authorization.json').resolve()),
     })
+    if os.environ.get('AION_HOSTSFREE', '').lower() in ('1', 'true', 'yes'):
+        # Keep api_gate/login on plain http://address:port for a client patched to honour the config URL,
+        # so the code-less policy is not forced onto api.g.nc.com (no hosts, no MITM for api_gate/login).
+        env['Aion__Platform__ApiGatePlainHttp'] = 'true'
     env.pop('Aion__ChatDevelopmentLogins', None)
     geolocation = runtime_dir / 'geolocation-response.json'
     geolocation.write_text(json.dumps(geolocation_response('59.9139,10.7522,NO')), encoding='utf-8')
@@ -270,7 +277,7 @@ def ncguard_host_env(runtime_dir: Path, fixture: Path) -> dict[str, str]:
     # The native host plus the NCGuard TLS sink in one process: the Steam client reads its settings from
     # mobileappconfig.g.nc.com on 443, and the sink hands those requests to the platform bootstrap only
     # when both run in the same process (Program.cs); a separate sink answers 404 (NP:1706:...:404).
-    return {
+    env = {
         **native_host_env(runtime_dir),
         # Per-connection journal of the native ports (research/local/logs/flow-*.log): exception text included.
         'AION_FLOW_LOG': '1',
@@ -278,10 +285,24 @@ def ncguard_host_env(runtime_dir: Path, fixture: Path) -> dict[str, str]:
         'Aion__NcGuard__FixtureFile': str(fixture.resolve()),
         'Aion__NcGuard__DataDirectory': str((runtime_dir / 'ncguard-state').resolve()),
         'Aion__NcGuard__Capture': 'false',
-        'Aion__NcGuard__RewriteHosts': 'true',
+        # Launcher-started clients redirect their DNS in-process (A2Core.Redirect.dll), so the host must not
+        # edit the hosts file at all. AION_MINIMAL_HOSTS opts back into a short block for manual runs.
+        'Aion__NcGuard__RewriteHosts': 'false',
         'Aion__NcGuard__StopFile': str(stop_file.resolve()),
         'Aion__NcGuard__NccrMode': 'Json',
     }
+    if os.environ.get('AION_MINIMAL_HOSTS', '').lower() in ('1', 'true', 'yes'):
+        # Minimal-hosts login: keep api_gate/login/config/chat/nccr on localhost (patch + policy), and
+        # redirect ONLY the NProtect/anti-cheat hosts that are baked into the packed SDK and so cannot be
+        # reached any other way. The sink answers them on 443; RewriteHosts writes just this short list
+        # (restored on stop). mobileappconfig*/api.g.nc.com are deliberately left out.
+        env['Aion__Platform__ApiGatePlainHttp'] = 'true'
+        env['Aion__NcGuard__RewriteHosts'] = 'true'
+        minimal_hosts = ['sdk.gpa.ncsoft.com', 'stun.gpa.ncsoft.com', 'bladnoch.ncsoft.com',
+                         'lagavulin.ncsoft.com', 'atp-json.ncsoft.com']
+        for index, host in enumerate(minimal_hosts):
+            env[f'Aion__NcGuard__Hosts__{index}'] = host
+    return env
 
 
 def _port_is_open(port: int, host: str = '127.0.0.1') -> bool:

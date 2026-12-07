@@ -78,6 +78,23 @@ static class DnsInject
     public static Process? TryStartWithInject(ProcessStartInfo startInfo, string dllPath, out string? failure)
     {
         failure = null;
+        // The DLL can install connect/WinHTTP/WinINet/Steam detours on top of the DNS hooks; this NCGuard release
+        // aborts with them, and the redirect only needs the resolver hooks, so start the game in minimal mode.
+        // CreateProcessW inherits this process's environment, hence the set/restore around the call.
+        Environment.SetEnvironmentVariable("A2CORE_REDIRECT_MINIMAL", "1");
+        try
+        {
+            return StartInjected(startInfo, dllPath, out failure);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("A2CORE_REDIRECT_MINIMAL", null);
+        }
+    }
+
+    static Process? StartInjected(ProcessStartInfo startInfo, string dllPath, out string? failure)
+    {
+        failure = null;
         var commandLine = BuildCommandLine(startInfo);
         var startup = new STARTUPINFOW { cb = (uint)Marshal.SizeOf<STARTUPINFOW>() };
         if (!CreateProcessW(startInfo.FileName, commandLine, IntPtr.Zero, IntPtr.Zero, inheritHandles: false,

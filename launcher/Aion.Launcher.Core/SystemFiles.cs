@@ -72,6 +72,7 @@ public static class HostsFile
     public static readonly string[] ConfigHostnames =
     [
         "mobileappconfig.g.nc.com", "mobileappconfig-ncus.g.nc.com", "api.g.nc.com",
+        "intranet-gpa-stun.ncp.ncsoft.com",
     ];
 
     /// <summary>Every hostname the launcher can redirect (NCGuard hosts plus official config/login hosts).</summary>

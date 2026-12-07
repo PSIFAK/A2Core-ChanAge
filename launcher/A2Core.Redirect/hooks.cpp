@@ -49,7 +49,7 @@ static SteamInitFn Real_SteamAPI_Init = nullptr;
 static SteamGetAuthFn Real_SteamAPI_ISteamUser_GetAuthSessionTicket = nullptr;
 static SteamGetAuthWebFn Real_SteamAPI_ISteamUser_GetAuthTicketForWebApi = nullptr;
 
-static INT MakeAddrInfoW(uint32_t ipv4NetworkOrder, PCWSTR canonicalName, const ADDRINFOW* hints, PADDRINFOW* result)
+static INT MakeAddrInfoW(uint32_t ipv4NetworkOrder, PCWSTR canonicalName, PCWSTR service, const ADDRINFOW* hints, PADDRINFOW* result)
 {
     auto* info = static_cast<ADDRINFOW*>(calloc(1, sizeof(ADDRINFOW)));
     auto* addr = static_cast<sockaddr_in*>(calloc(1, sizeof(sockaddr_in)));
@@ -72,6 +72,7 @@ static INT MakeAddrInfoW(uint32_t ipv4NetworkOrder, PCWSTR canonicalName, const 
     info->ai_addr = reinterpret_cast<sockaddr*>(addr);
     addr->sin_family = AF_INET;
     addr->sin_addr.S_un.S_addr = ipv4NetworkOrder;
+    addr->sin_port = service ? htons(static_cast<u_short>(wcstoul(service, nullptr, 10))) : 0;
     if (canonicalName)
     {
         const size_t bytes = (wcslen(canonicalName) + 1) * sizeof(wchar_t);
@@ -82,7 +83,7 @@ static INT MakeAddrInfoW(uint32_t ipv4NetworkOrder, PCWSTR canonicalName, const 
     return 0;
 }
 
-static INT MakeAddrInfoExW(uint32_t ipv4NetworkOrder, PCWSTR canonicalName, const ADDRINFOEXW* hints, PADDRINFOEXW* result)
+static INT MakeAddrInfoExW(uint32_t ipv4NetworkOrder, PCWSTR canonicalName, PCWSTR service, const ADDRINFOEXW* hints, PADDRINFOEXW* result)
 {
     auto* info = static_cast<ADDRINFOEXW*>(calloc(1, sizeof(ADDRINFOEXW)));
     auto* addr = static_cast<sockaddr_in*>(calloc(1, sizeof(sockaddr_in)));
@@ -105,11 +106,12 @@ static INT MakeAddrInfoExW(uint32_t ipv4NetworkOrder, PCWSTR canonicalName, cons
     info->ai_addr = reinterpret_cast<sockaddr*>(addr);
     addr->sin_family = AF_INET;
     addr->sin_addr.S_un.S_addr = ipv4NetworkOrder;
+    addr->sin_port = service ? htons(static_cast<u_short>(wcstoul(service, nullptr, 10))) : 0;
     *result = info;
     return 0;
 }
 
-static INT MakeAddrInfoA(uint32_t ipv4NetworkOrder, PCSTR canonicalName, const ADDRINFOA* hints, PADDRINFOA* result)
+static INT MakeAddrInfoA(uint32_t ipv4NetworkOrder, PCSTR canonicalName, PCSTR service, const ADDRINFOA* hints, PADDRINFOA* result)
 {
     auto* info = static_cast<ADDRINFOA*>(calloc(1, sizeof(ADDRINFOA)));
     auto* addr = static_cast<sockaddr_in*>(calloc(1, sizeof(sockaddr_in)));
@@ -132,6 +134,7 @@ static INT MakeAddrInfoA(uint32_t ipv4NetworkOrder, PCSTR canonicalName, const A
     info->ai_addr = reinterpret_cast<sockaddr*>(addr);
     addr->sin_family = AF_INET;
     addr->sin_addr.S_un.S_addr = ipv4NetworkOrder;
+    addr->sin_port = service ? htons(static_cast<u_short>(strtoul(service, nullptr, 10))) : 0;
     if (canonicalName)
     {
         const size_t bytes = strlen(canonicalName) + 1;
@@ -175,7 +178,7 @@ static INT WINAPI Hook_GetAddrInfoW(PCWSTR node, PCWSTR service, const ADDRINFOW
         char ipText[32];
         TraceIpv4(ip, ipText, sizeof(ipText));
         TraceLog("GetAddrInfoW name=%s service=%s redirected=1 ip=%s", name, svc, ipText);
-        return MakeAddrInfoW(ip, node, hints, result);
+        return MakeAddrInfoW(ip, node, service, hints, result);
     }
     TraceLog("GetAddrInfoW name=%s service=%s redirected=0", name, svc);
     return Real_GetAddrInfoW(node, service, hints, result);
@@ -185,15 +188,24 @@ static INT WINAPI Hook_GetAddrInfoExW(PCWSTR name, PCWSTR service, DWORD namespa
     PADDRINFOEXW* result, time_t* timeout, LPOVERLAPPED overlapped, LPLOOKUPSERVICE_COMPLETION_ROUTINE completion, LPHANDLE nameHandle)
 {
     uint32_t ip = 0;
-    const bool canRedirect = name && overlapped == nullptr && completion == nullptr && g_table.ShouldRedirect(name, &ip);
+    const bool mapped = name && g_table.ShouldRedirect(name, &ip);
     char host[512];
     TraceNarrow(name, host, sizeof(host));
-    if (canRedirect)
+    if (mapped && overlapped == nullptr && completion == nullptr)
     {
         char ipText[32];
         TraceIpv4(ip, ipText, sizeof(ipText));
         TraceLog("GetAddrInfoExW name=%s redirected=1 ip=%s", host, ipText);
-        return MakeAddrInfoExW(ip, name, hints, result);
+        return MakeAddrInfoExW(ip, name, service, hints, result);
+    }
+    if (mapped)
+    {
+        // WinHTTP resolves asynchronously: hand the real resolver the loopback literal, so the caller still keeps
+        // its hostname for TLS SNI and the Host header, but the socket goes to our server.
+        wchar_t ipWide[32]{};
+        swprintf_s(ipWide, L"%u.%u.%u.%u", ip & 0xFF, (ip >> 8) & 0xFF, (ip >> 16) & 0xFF, (ip >> 24) & 0xFF);
+        TraceLog("GetAddrInfoExW name=%s async redirected to %ls", host, ipWide);
+        return Real_GetAddrInfoExW(ipWide, service, namespaceId, provider, hints, result, timeout, overlapped, completion, nameHandle);
     }
     TraceLog("GetAddrInfoExW name=%s redirected=0 async=%d", host, (overlapped || completion) ? 1 : 0);
     return Real_GetAddrInfoExW(name, service, namespaceId, provider, hints, result, timeout, overlapped, completion, nameHandle);
@@ -208,7 +220,7 @@ static INT WINAPI Hook_getaddrinfo(PCSTR node, PCSTR service, const ADDRINFOA* h
         char ipText[32];
         TraceIpv4(ip, ipText, sizeof(ipText));
         TraceLog("getaddrinfo name=%s service=%s redirected=1 ip=%s", node ? node : "", service ? service : "", ipText);
-        return MakeAddrInfoA(ip, node, hints, result);
+        return MakeAddrInfoA(ip, node, service, hints, result);
     }
     TraceLog("getaddrinfo name=%s service=%s redirected=0", node ? node : "", service ? service : "");
     return Real_getaddrinfo(node, service, hints, result);
@@ -344,32 +356,53 @@ static bool HookIfLoaded(LPCWSTR module, LPCSTR name, LPVOID detour, LPVOID* ori
     return HookOne(module, name, detour, original);
 }
 
-static void InstallExtraHooks()
+static void InstallExtraHooks(int mode)
 {
-    HookIfLoaded(L"ws2_32", "connect", reinterpret_cast<LPVOID>(&Hook_connect), reinterpret_cast<LPVOID*>(&Real_connect));
-    HookIfLoaded(L"ws2_32", "WSAConnect", reinterpret_cast<LPVOID>(&Hook_WSAConnect), reinterpret_cast<LPVOID*>(&Real_WSAConnect));
-    HookIfLoaded(L"kernel32", "LoadLibraryExW", reinterpret_cast<LPVOID>(&Hook_LoadLibraryExW), reinterpret_cast<LPVOID*>(&Real_LoadLibraryExW));
-
-    HMODULE winhttp = GetModuleHandleW(L"winhttp.dll");
-    if (!winhttp) winhttp = LoadLibraryW(L"winhttp.dll");
-    if (winhttp)
+    // Testing switch (A2CORE_REDIRECT_MINIMAL): 1 = DNS hooks only, 2 = +connect, 3 = +WinHTTP, 4 = +WinINet,
+    // 0/unset = every detour including the Steam ones. NCGuard-protected clients abort with some of the
+    // WinHTTP/WinINet/Steam detours, so the reduced sets let us find the minimum the redirect needs.
+    const bool all = mode == 0 || mode >= 99;
+    const bool connectHooks = all || mode >= 2;
+    const bool winhttpHooks = all || mode >= 3;
+    const bool wininetHooks = all || mode >= 4;
+    if (connectHooks)
     {
-        HookIfLoaded(L"winhttp", "WinHttpConnect", reinterpret_cast<LPVOID>(&Hook_WinHttpConnect), reinterpret_cast<LPVOID*>(&Real_WinHttpConnect));
-        HookIfLoaded(L"winhttp", "WinHttpOpenRequest", reinterpret_cast<LPVOID>(&Hook_WinHttpOpenRequest), reinterpret_cast<LPVOID*>(&Real_WinHttpOpenRequest));
-        TraceLog("winhttp hooks ready");
+        HookIfLoaded(L"ws2_32", "connect", reinterpret_cast<LPVOID>(&Hook_connect), reinterpret_cast<LPVOID*>(&Real_connect));
+        HookIfLoaded(L"ws2_32", "WSAConnect", reinterpret_cast<LPVOID>(&Hook_WSAConnect), reinterpret_cast<LPVOID*>(&Real_WSAConnect));
     }
-    else TraceLog("winhttp.dll not loaded (%lu)", GetLastError());
 
-    HMODULE wininet = GetModuleHandleW(L"wininet.dll");
-    if (!wininet) wininet = LoadLibraryW(L"wininet.dll");
-    if (wininet)
+    if (winhttpHooks)
     {
-        HookIfLoaded(L"wininet", "InternetConnectW", reinterpret_cast<LPVOID>(&Hook_InternetConnectW), reinterpret_cast<LPVOID*>(&Real_InternetConnectW));
-        HookIfLoaded(L"wininet", "HttpOpenRequestW", reinterpret_cast<LPVOID>(&Hook_HttpOpenRequestW), reinterpret_cast<LPVOID*>(&Real_HttpOpenRequestW));
-        TraceLog("wininet hooks ready");
+        HookIfLoaded(L"kernel32", "LoadLibraryExW", reinterpret_cast<LPVOID>(&Hook_LoadLibraryExW), reinterpret_cast<LPVOID*>(&Real_LoadLibraryExW));
+        HMODULE winhttp = GetModuleHandleW(L"winhttp.dll");
+        if (!winhttp) winhttp = LoadLibraryW(L"winhttp.dll");
+        if (winhttp)
+        {
+            HookIfLoaded(L"winhttp", "WinHttpConnect", reinterpret_cast<LPVOID>(&Hook_WinHttpConnect), reinterpret_cast<LPVOID*>(&Real_WinHttpConnect));
+            HookIfLoaded(L"winhttp", "WinHttpOpenRequest", reinterpret_cast<LPVOID>(&Hook_WinHttpOpenRequest), reinterpret_cast<LPVOID*>(&Real_WinHttpOpenRequest));
+            TraceLog("winhttp hooks ready");
+        }
+        else TraceLog("winhttp.dll not loaded (%lu)", GetLastError());
     }
-    else TraceLog("wininet.dll not loaded (%lu)", GetLastError());
 
+    if (wininetHooks)
+    {
+        HMODULE wininet = GetModuleHandleW(L"wininet.dll");
+        if (!wininet) wininet = LoadLibraryW(L"wininet.dll");
+        if (wininet)
+        {
+            HookIfLoaded(L"wininet", "InternetConnectW", reinterpret_cast<LPVOID>(&Hook_InternetConnectW), reinterpret_cast<LPVOID*>(&Real_InternetConnectW));
+            HookIfLoaded(L"wininet", "HttpOpenRequestW", reinterpret_cast<LPVOID>(&Hook_HttpOpenRequestW), reinterpret_cast<LPVOID*>(&Real_HttpOpenRequestW));
+            TraceLog("wininet hooks ready");
+        }
+        else TraceLog("wininet.dll not loaded (%lu)", GetLastError());
+    }
+
+    if (!connectHooks && !winhttpHooks && !wininetHooks)
+    {
+        TraceLog("hook mode %d: DNS hooks only", mode);
+        return;
+    }
     if (MH_EnableHook(MH_ALL_HOOKS) != MH_OK)
         TraceLog("MH_EnableHook(extra) failed");
     else
@@ -412,7 +445,16 @@ static DWORD WINAPI WorkerThread(LPVOID)
     // Leave DllMain / loader lock before LoadLibrary or further hooking.
     Sleep(1);
     TraceLog("worker start");
-    InstallExtraHooks();
+    wchar_t minimal[8]{};
+    const DWORD minimalLen = GetEnvironmentVariableW(L"A2CORE_REDIRECT_MINIMAL", minimal, static_cast<DWORD>(std::size(minimal)));
+    const int hookMode = minimalLen >= 1 ? _wtoi(minimal) : 0;
+    InstallExtraHooks(hookMode);
+
+    if (hookMode != 0 && hookMode < 99)
+    {
+        TraceLog("hook mode %d: steam hooks skipped", hookMode);
+        return 0;
+    }
 
     const DWORD start = GetTickCount();
     while (!InterlockedCompareExchange(&g_stopWorker, 0, 0) && GetTickCount() - start < 60000)

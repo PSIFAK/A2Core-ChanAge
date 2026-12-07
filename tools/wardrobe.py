@@ -277,6 +277,8 @@ def main(argv=None):
     parser.add_argument('command', choices=['plan', 'customize-job', 'export', 'index', 'vendor'])
     parser.add_argument('--output', type=Path, default=OUTPUT)
     parser.add_argument('--job', type=Path, help='job file for export (default: <output>/job.json)')
+    parser.add_argument('--paks', help=f"client Paks folder for export (default: {EXPORT_INPUTS['paks']})")
+    parser.add_argument('--usmap', type=Path, help=f"usmap for export (default: {EXPORT_INPUTS['usmap']})")
     args = parser.parse_args(argv)
     output = args.output.resolve()
     if not output.is_relative_to(LOCAL.resolve()):
@@ -298,7 +300,8 @@ def main(argv=None):
         if not EXPORTER.exists():
             sys.exit('Build tools/WardrobeExport first (see research/wardrobe.md).')
         job = args.job or output / 'job.json'
-        command = ['dotnet', str(EXPORTER), *(str(EXPORT_INPUTS[k]) for k in ('paks', 'key', 'oodle', 'usmap')), str(job), str(output)]
+        inputs = {**EXPORT_INPUTS, **{k: v for k, v in (('paks', args.paks), ('usmap', args.usmap)) if v}}
+        command = ['dotnet', str(EXPORTER), *(str(inputs[k]) for k in ('paks', 'key', 'oodle', 'usmap')), str(job), str(output)]
         sys.exit(subprocess.call(command, cwd=ROOT))
     elif args.command == 'vendor':
         print(f"three.js {vendor(output)['version']} written to {output / 'vendor/three'}")

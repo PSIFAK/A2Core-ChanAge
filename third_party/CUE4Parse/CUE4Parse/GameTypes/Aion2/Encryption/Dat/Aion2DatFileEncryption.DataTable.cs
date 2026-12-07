@@ -73,12 +73,32 @@ public sealed partial class Aion2DatFileEncryption
 
         var decrypted = encrypted.Decrypt(key);
         var output = new byte[header.RawSize];
-        var written = LZ4Codec.Decode(decrypted.AsSpan(0x20, header.PackedSize), output);
+        var written = DecodePayload(decrypted, header.PackedSize, output);
         if (written != output.Length)
             throw new ParserException($"AION2 data table LZ4 decode failed ({written}/{output.Length})");
 
         return output;
     }
+
+    /// <summary>
+    /// The LZ4 stream follows a prefix in the decrypted payload: 0x20 bytes up to 2.0.13, 0x30 bytes from data
+    /// version 2.0.14 (Steam build 27137957). The prefix carries no length, so the known sizes are tried in order
+    /// and the one that decodes to the declared raw size wins.
+    /// </summary>
+    internal static int DecodePayload(byte[] decrypted, int packedSize, byte[] output)
+    {
+        var written = -1;
+        foreach (var prefix in _payloadPrefixes)
+        {
+            if (prefix + packedSize > decrypted.Length) continue;
+            written = LZ4Codec.Decode(decrypted.AsSpan(prefix, packedSize), output);
+            if (written == output.Length) return written;
+        }
+
+        return written;
+    }
+
+    private static readonly int[] _payloadPrefixes = [0x20, 0x30];
 
     private readonly struct FDataTableHeader
     {

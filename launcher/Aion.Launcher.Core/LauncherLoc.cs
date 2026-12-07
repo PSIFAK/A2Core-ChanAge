@@ -71,6 +71,12 @@ public static class LauncherLoc
     public static string ErrLaunchAuthorizationFile(string path, string detail) => T(
         $"The host launch-authorization file could not be written ({path}): {detail}",
         $"Не удалось записать файл launch-authorization для хоста ({path}): {detail}");
+    public static string ErrDnsInjectUnavailable => T(
+        "The DNS redirect DLL (A2Core.Redirect.dll) is missing; a token launch needs it (the hosts file is not edited).",
+        "Не найден DLL DNS-редиректа (A2Core.Redirect.dll); token-запуск без правки hosts невозможен.");
+    public static string ErrDnsInjectFailed(string detail) => T(
+        $"The DNS redirect could not be injected into the client: {detail}",
+        $"Не удалось внедрить DNS-редирект в клиент: {detail}");
 
     public static string TotpTitle => T("Two-step verification", "Двухэтапный вход");
     public static string TotpIntro => T(

@@ -283,7 +283,9 @@ sealed class Workflow(ServerEntry server, LauncherSettings settings)
             ? ClientVersions.SteamFolder(version, config, steam) ?? throw new LauncherException(LauncherLoc.ErrSteamCopyMissing)
             : version.ClientPath ?? InstallFolder ?? throw new LauncherException(LauncherLoc.ErrGameNotInstalled);
         LogPlayContext(version, folder, steam);
-        var includeConfigHosts = RedirectHostSelection.IncludeConfigHosts(version, config);
+        // A token launch reaches mobileappconfig/api.g.nc.com exactly like the Steam copy: the in-process
+        // DNS redirect must cover the official config hosts as well.
+        var includeConfigHosts = token || RedirectHostSelection.IncludeConfigHosts(version, config);
         if (Elevated.GameRunning(folder)) throw new LauncherException(LauncherLoc.ErrGameAlreadyRunning);
         GameFolder = folder;
 
@@ -443,7 +445,7 @@ sealed class Workflow(ServerEntry server, LauncherSettings settings)
         var redirectMode = RedirectModeSelection.Resolve(settings.RedirectMode, config);
         LauncherDiagnostics.Write("redirect", $"mode={redirectMode} config_hosts={includeConfigHosts} (json={config.RedirectConfigHostsEnabled} auto={version.IsSteam}) target={config.ServerAddress}");
         LauncherDiagnostics.LogHostRedirectPlan("redirect-map", config.Server, includeConfigHosts);
-        if (!token && RedirectModeSelection.PreferInject(settings.RedirectMode, config))
+        if (RedirectModeSelection.PreferInject(settings.RedirectMode, config))
         {
             var dllPath = DnsInject.PrepareRedirectBundle(config.Server, includeConfigHosts);
             if (dllPath is not null)
@@ -470,13 +472,7 @@ sealed class Workflow(ServerEntry server, LauncherSettings settings)
         else LauncherDiagnostics.Write("redirect", "inject disabled by mode=hosts");
 
         status(LauncherLoc.StatusPointingHosts);
-        // The token launch runs on the elevated host's own hosts block (it owns the nine NC hosts while it
-        // runs), so the launcher does not add a second block that the sink would remove on shutdown.
-        var hostsApplied = token
-            ? HostsFile.HasNcGuardBlock(await File.ReadAllTextAsync(HostsFile.SystemPath, ct))
-                || await EnsureHostsSessionAsync(folder, status, includeConfigHosts, ct)
-            : await EnsureHostsSessionAsync(folder, status, includeConfigHosts, ct);
-        if (token) LauncherDiagnostics.Write("hosts", hostsApplied ? "token launch: redirect active" : "token launch: no hosts block");
+        var hostsApplied = await EnsureHostsSessionAsync(folder, status, includeConfigHosts, ct);
         LauncherDiagnostics.Write("process", $"start game.exe direct=true args={string.Join(' ', arguments)}");
         var started = Process.Start(info) ?? throw new LauncherException(LauncherLoc.ErrGameDidNotStart);
         LauncherDiagnostics.Write("process", $"game pid={started.Id} path={exe} via=direct-exe");
