@@ -128,7 +128,9 @@ public static class ServerSetup
             kept?.SteamClientPath,
             kept?.RedirectMode,
             kept?.RedirectConfigHosts,
-            kept?.WriteDefaultSavedIni);
+            kept?.WriteDefaultSavedIni,
+            kept?.TokenLaunch,
+            kept?.HostRuntime);
         config.Validate();
         return config;
     }

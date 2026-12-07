@@ -21,12 +21,24 @@ public sealed record LauncherConfig(
     [property: JsonPropertyName("steamClientPath"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SteamClientPath = null,
     [property: JsonPropertyName("redirectMode"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RedirectMode = null,
     [property: JsonPropertyName("redirectConfigHosts"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? RedirectConfigHosts = null,
-    [property: JsonPropertyName("writeDefaultSavedIni"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? WriteDefaultSavedIni = null)
+    [property: JsonPropertyName("writeDefaultSavedIni"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? WriteDefaultSavedIni = null,
+    [property: JsonPropertyName("tokenLaunch"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? TokenLaunch = null,
+    [property: JsonPropertyName("hostRuntime"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? HostRuntime = null)
 {
     /// <summary>When true, Play also redirects official config/login hosts (mobileappconfig*, api.g.nc.com). Default false, matching Addiboii rc1 (6 NCGuard hosts only).</summary>
     [JsonIgnore] public bool RedirectConfigHostsEnabled => RedirectConfigHosts == true;
     /// <summary>When true (the default), Play also writes GamePlatform.ini into the unsuffixed Saved folder in case the client starts without -saveddirsuffix.</summary>
     [JsonIgnore] public bool WriteDefaultSavedIniEnabled => WriteDefaultSavedIni != false;
+    /// <summary>
+    /// When true (the default), Play starts the client directly, without Steam and without the PURPLE agent: the
+    /// account's launch authorization travels as -authnToken and the host mints the game ticket from its
+    /// launch-authorization file. false keeps the Steam -applaunch path.
+    /// </summary>
+    [JsonIgnore] public bool TokenLaunchEnabled => TokenLaunch != false;
+    /// <summary>The host runtime directory (.start-all/runtime) the launch-authorization.json is written into.</summary>
+    [JsonIgnore] public string? LaunchAuthorizationFile => HostRuntime is { Length: > 0 } dir
+        ? Path.Combine(Path.GetFullPath(dir), "launch-authorization.json")
+        : null;
 
     /// <summary>Embedded launcher.json (the default server baked into this build), or a file when <paramref name="overridePath"/> exists.</summary>
     public static LauncherConfig Load(string? overridePath = null)
@@ -164,7 +176,10 @@ public sealed record LauncherConfig(
     }
 
     /// <summary>The bootstrap URL for one launch: the launch authorization is the code in the path.</summary>
-    public string BootstrapUrl(string authorization) => $"http://{ServerAddress}:{BootstrapPort}/c/{authorization}";
+    public string BootstrapUrl(string authorization) => BootstrapBaseUrl + "/c/" + authorization;
+
+    /// <summary>The bootstrap host without a launch code: the token launch reaches it through the hosts redirect.</summary>
+    [JsonIgnore] public string BootstrapBaseUrl => $"http://{ServerAddress}:{BootstrapPort}";
 
     /// <summary>HTTPS everywhere; plain HTTP only for loopback account hosts (local Aion.Host without TLS).</summary>
     static bool IsValidAccountUrl(Uri account)

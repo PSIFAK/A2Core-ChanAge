@@ -7,17 +7,13 @@ using Aion.Launcher;
 
 namespace AionLauncher;
 
-/// <summary>One saved server: settings refreshed from the host and the player's sign-in there.</summary>
-sealed class ServerEntry
+/// <summary>One saved account on a server: the name, the kept sign-in and the settings that go with it.</summary>
+sealed class AccountEntry
 {
-    public LauncherConfig Config { get; set; } = null!;
-    public string? Username { get; set; }
+    public string Username { get; set; } = "";
     public bool KeepSignedIn { get; set; } = true;
     public string? SessionToken { get; set; }
     public DateTimeOffset? SessionExpiresAt { get; set; }
-    public string? SelectedClientVersion { get; set; }
-
-    [JsonIgnore] public string Url => Config.AccountUrl;
 
     public string? Session()
     {
@@ -29,6 +25,69 @@ sealed class ServerEntry
     {
         SessionToken = token is null ? null : LauncherSettings.Protect(token);
         SessionExpiresAt = token is null ? null : expiresAt;
+    }
+}
+
+/// <summary>One saved server: settings refreshed from the host and the player's accounts there.</summary>
+sealed class ServerEntry
+{
+    public LauncherConfig Config { get; set; } = null!;
+    /// <summary>The active account's name (kept for the pre-accounts settings files).</summary>
+    public string? Username { get; set; }
+    public bool KeepSignedIn { get; set; } = true;
+    public string? SessionToken { get; set; }
+    public DateTimeOffset? SessionExpiresAt { get; set; }
+    public string? SelectedClientVersion { get; set; }
+    /// <summary>Every account the player signed in with on this server; switching accounts picks one of them.</summary>
+    public List<AccountEntry> Accounts { get; set; } = [];
+    public string? CurrentAccount { get; set; }
+
+    [JsonIgnore] public string Url => Config.AccountUrl;
+
+    [JsonIgnore] public AccountEntry? ActiveAccount =>
+        CurrentAccount is { Length: > 0 } current ? FindAccount(current)
+        : Username is { Length: > 0 } name ? FindAccount(name)
+        : Accounts.FirstOrDefault();
+
+    public AccountEntry? FindAccount(string username) =>
+        Accounts.FirstOrDefault(a => a.Username.Equals(username, StringComparison.OrdinalIgnoreCase));
+
+    public AccountEntry EnsureAccount(string username)
+    {
+        var account = FindAccount(username);
+        if (account is null) Accounts.Add(account = new AccountEntry { Username = username });
+        return account;
+    }
+
+    /// <summary>Signs in as this account (adding it when new) and makes it the active one.</summary>
+    public void SetActiveAccount(string username, string? token, DateTimeOffset? expiresAt, bool keep)
+    {
+        var account = EnsureAccount(username);
+        account.KeepSignedIn = keep;
+        account.SetSession(token, expiresAt);
+        Username = CurrentAccount = username;
+    }
+
+    /// <summary>The active account's kept sign-in, if it is still valid.</summary>
+    public string? Session() => ActiveAccount?.Session();
+
+    public void SetSession(string? token, DateTimeOffset? expiresAt)
+    {
+        if (Username is not { Length: > 0 } name) return;
+        EnsureAccount(name).SetSession(token, expiresAt);
+        CurrentAccount = name;
+    }
+
+    /// <summary>Reads the pre-accounts settings file: its single sign-in becomes the first account.</summary>
+    public void NormalizeAccounts()
+    {
+        Accounts ??= [];
+        if (Accounts.Count == 0 && Username is { Length: > 0 } legacy)
+            Accounts.Add(new AccountEntry
+            {
+                Username = legacy, KeepSignedIn = KeepSignedIn, SessionToken = SessionToken, SessionExpiresAt = SessionExpiresAt,
+            });
+        CurrentAccount ??= Username;
     }
 }
 
@@ -86,16 +145,27 @@ sealed class LauncherSettings
     public bool Migrate(LauncherConfig? defaultServer, string embeddedFingerprint)
     {
         var changed = false;
-        if (defaultServer is not null && !defaultServer.AccountUrl.Equals(SeededDefault, StringComparison.OrdinalIgnoreCase))
+        if (defaultServer is not null)
         {
-            if (Find(defaultServer.AccountUrl) is null)
+            if (Find(defaultServer.AccountUrl) is { } known)
+            {
+                // The launcher.json next to the exe is authoritative for the server: refresh the saved entry so new
+                // keys (tokenLaunch, hostRuntime) reach an existing install without resetting its accounts.
+                if (known.Config.ToJson() != defaultServer.ToJson()) { known.Config = defaultServer; changed = true; }
+                if (!defaultServer.AccountUrl.Equals(SeededDefault, StringComparison.OrdinalIgnoreCase))
+                {
+                    SeededDefault = CurrentServer = defaultServer.AccountUrl;
+                    changed = true;
+                }
+            }
+            else if (!defaultServer.AccountUrl.Equals(SeededDefault, StringComparison.OrdinalIgnoreCase))
             {
                 var entry = new ServerEntry { Config = defaultServer };
                 AdoptLegacySignIn(entry);
                 Servers.Insert(0, entry);
+                SeededDefault = CurrentServer = defaultServer.AccountUrl;
+                changed = true;
             }
-            SeededDefault = CurrentServer = defaultServer.AccountUrl;
-            changed = true;
         }
         if (InstallFolder is not null)
         {
@@ -153,6 +223,7 @@ sealed class LauncherSettings
         {
             var settings = File.Exists(FilePath) ? JsonSerializer.Deserialize<LauncherSettings>(File.ReadAllText(FilePath), Json) ?? new() : new();
             settings.Servers.RemoveAll(s => { try { s.Config.Validate(); return false; } catch (Exception e) when (e is InvalidDataException or NullReferenceException) { return true; } });
+            foreach (var server in settings.Servers) server.NormalizeAccounts();
             settings.Copies = new Dictionary<string, ClientCopy>(settings.Copies, StringComparer.OrdinalIgnoreCase);
             return settings;
         }

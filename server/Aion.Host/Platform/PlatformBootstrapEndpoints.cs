@@ -218,11 +218,17 @@ public sealed class PlatformResponses
         string? launch = null;
         if (options.LaunchAuthorizationFile is { } launchPath)
         {
-            var raw = File.ReadAllBytes(launchPath);
-            var value = raw.Length <= 4096 ? JsonNode.Parse(raw)?.AsObject() : null;
-            launch = value?["authorization"]?.GetValue<string>();
-            if (launch is not { Length: 64 } || !launch.All(char.IsAsciiHexDigit) || value?["worldId"]?.GetValue<int>() != 1204)
-                throw new InvalidDataException("Invalid launch authorization file");
+            // The launcher rewrites this file before every launch; an absent or half-written file must not keep the
+            // host from starting (every authn_token re-reads it anyway).
+            try
+            {
+                var raw = File.ReadAllBytes(launchPath);
+                var value = raw.Length <= 4096 ? JsonNode.Parse(raw)?.AsObject() : null;
+                launch = value?["authorization"]?.GetValue<string>();
+                if (launch is not { Length: 64 } || !launch.All(char.IsAsciiHexDigit) || value?["worldId"]?.GetValue<int>() != 1204)
+                    launch = null;
+            }
+            catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException) { launch = null; }
         }
         return new PlatformResponses
         {

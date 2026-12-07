@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Aion.Core;
 using Aion.Launcher;
 using Microsoft.Win32;
@@ -273,10 +274,11 @@ sealed class Workflow(ServerEntry server, LauncherSettings settings)
         return true;
     }
 
-    public async Task<Process> PlayAsync(SteamInstall steam, Action<string> status, IProgress<(long, long)> progress, CancellationToken ct)
+    public async Task<Process> PlayAsync(SteamInstall? steam, Action<string> status, IProgress<(long, long)> progress, CancellationToken ct)
     {
         LauncherDiagnostics.Write("play", "begin");
         var version = Version;
+        var token = config.TokenLaunchEnabled;
         var folder = version.IsSteam
             ? ClientVersions.SteamFolder(version, config, steam) ?? throw new LauncherException(LauncherLoc.ErrSteamCopyMissing)
             : version.ClientPath ?? InstallFolder ?? throw new LauncherException(LauncherLoc.ErrGameNotInstalled);
@@ -284,40 +286,61 @@ sealed class Workflow(ServerEntry server, LauncherSettings settings)
         var includeConfigHosts = RedirectHostSelection.IncludeConfigHosts(version, config);
         if (Elevated.GameRunning(folder)) throw new LauncherException(LauncherLoc.ErrGameAlreadyRunning);
         GameFolder = folder;
-        if (Process.GetProcessesByName("steam").Length == 0)
+
+        if (!token)
         {
-            status(LauncherLoc.StatusStartingSteam);
-            Process.Start(new ProcessStartInfo("steam://open/main") { UseShellExecute = true });
-            for (var i = 0; i < 60 && Process.GetProcessesByName("steam").Length == 0; i++) await Task.Delay(1000, ct);
-            await Task.Delay(5000, ct);
+            if (Process.GetProcessesByName("steam").Length == 0)
+            {
+                status(LauncherLoc.StatusStartingSteam);
+                Process.Start(new ProcessStartInfo("steam://open/main") { UseShellExecute = true });
+                for (var i = 0; i < 60 && Process.GetProcessesByName("steam").Length == 0; i++) await Task.Delay(1000, ct);
+                await Task.Delay(5000, ct);
+            }
+
+            if (!version.IsSteam)
+            {
+                status(LauncherLoc.StatusCheckingGameFiles);
+                var sizes = await ClientFiles.CheckAsync(folder, Build, CheckLevel.Sizes, null, ct);
+                if (!sizes.Ok) throw new LauncherException(LauncherLoc.ErrGameFilesChanged(sizes.Problem!));
+                var stamp = QuickStamp(folder);
+                if (stamp != Copy.VerifiedStamp)
+                {
+                    var quick = await ClientFiles.CheckAsync(folder, Build, CheckLevel.Quick, progress, ct);
+                    if (!quick.Ok) throw new LauncherException(LauncherLoc.ErrGameFilesChangedUninstall(quick.Problem!));
+                    Copy.VerifiedStamp = stamp;
+                    settings.Save();
+                }
+                if (!FirewallRulesPresent() || Copy.FirewallAddress != config.ServerAddress)
+                {
+                    status(Copy.FirewallAddress is { } other && other != config.ServerAddress
+                        ? LauncherLoc.StatusRepaintFirewall : LauncherLoc.StatusRestoringFirewall);
+                    if (!await RepairFirewallAsync()) throw new LauncherException(LauncherLoc.ErrFirewallMissing);
+                }
+            }
+        }
+        else
+        {
+            // The token launch needs the selected account: its launch authorization becomes the client's -authnToken.
+            if (server.Session() is not { } kept || !await Account.ResumeAsync(kept, ct))
+                throw new LauncherException(LauncherLoc.ErrSignInToPlay);
+            LauncherDiagnostics.Write("token-launch", "account " + (server.Username ?? "?") + " session resumed");
         }
 
-        if (!version.IsSteam)
+        var executable = Build.Executable;
+        var arguments = Array.Empty<string>();
+        if (steam is not null)
         {
-            status(LauncherLoc.StatusCheckingGameFiles);
-            var sizes = await ClientFiles.CheckAsync(folder, Build, CheckLevel.Sizes, null, ct);
-            if (!sizes.Ok) throw new LauncherException(LauncherLoc.ErrGameFilesChanged(sizes.Problem!));
-            var stamp = QuickStamp(folder);
-            if (stamp != Copy.VerifiedStamp)
-            {
-                var quick = await ClientFiles.CheckAsync(folder, Build, CheckLevel.Quick, progress, ct);
-                if (!quick.Ok) throw new LauncherException(LauncherLoc.ErrGameFilesChangedUninstall(quick.Problem!));
-                Copy.VerifiedStamp = stamp;
-                settings.Save();
-            }
-            if (!FirewallRulesPresent() || Copy.FirewallAddress != config.ServerAddress)
-            {
-                status(Copy.FirewallAddress is { } other && other != config.ServerAddress
-                    ? LauncherLoc.StatusRepaintFirewall : LauncherLoc.StatusRestoringFirewall);
-                if (!await RepairFirewallAsync()) throw new LauncherException(LauncherLoc.ErrFirewallMissing);
-            }
+            var app = AppInfo.Read(await File.ReadAllBytesAsync(steam.AppInfoPath, ct), SteamInstall.AppId);
+            var (steamExecutable, steamArguments) = AppInfo.LaunchArguments(app, config.SavedDirSuffix);
+            if (!steamExecutable.Equals(Build.Executable, StringComparison.OrdinalIgnoreCase))
+                throw new LauncherException(LauncherLoc.ErrSteamLaunchChanged);
+            executable = steamExecutable;
+            arguments = ClientVersions.Arguments(steamArguments, version);
         }
-
-        var app = AppInfo.Read(await File.ReadAllBytesAsync(steam.AppInfoPath, ct), SteamInstall.AppId);
-        var (executable, steamArguments) = AppInfo.LaunchArguments(app, config.SavedDirSuffix);
-        var arguments = ClientVersions.Arguments(steamArguments, version);
-        if (!executable.Equals(Build.Executable, StringComparison.OrdinalIgnoreCase))
-            throw new LauncherException(LauncherLoc.ErrSteamLaunchChanged);
+        else if (!token)
+        {
+            throw new LauncherException(LauncherLoc.ErrSteamCopyMissing);
+        }
 
         status(LauncherLoc.StatusGettingLaunchCode);
         AccountClient.Launch launch;
@@ -333,33 +356,39 @@ sealed class Workflow(ServerEntry server, LauncherSettings settings)
             throw;
         }
         var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var bootstrapUrl = config.BootstrapUrl(launch.Authorization);
-        var suffixIni = GamePlatformIni.PathFor(localAppData, config.SavedDirSuffix);
-        GamePlatformIni.Write(suffixIni, bootstrapUrl);
-        if (config.WriteDefaultSavedIniEnabled)
+        if (token)
         {
-            var defaultIni = GamePlatformIni.DefaultPathFor(localAppData);
-            GamePlatformIni.Write(defaultIni, bootstrapUrl);
-            DnsInject.Log($"wrote GamePlatform.ini to {suffixIni} and default Saved {defaultIni}");
+            arguments = ClientVersions.TokenArguments(config.SavedDirSuffix, launch.Authorization, version);
+            WriteTokenLaunchFiles(localAppData, launch.Authorization);
         }
-        else DnsInject.Log($"wrote GamePlatform.ini to {suffixIni}");
+        else
+        {
+            var bootstrapUrl = config.BootstrapUrl(launch.Authorization);
+            var suffixIni = GamePlatformIni.PathFor(localAppData, config.SavedDirSuffix);
+            GamePlatformIni.Write(suffixIni, bootstrapUrl);
+            if (config.WriteDefaultSavedIniEnabled)
+            {
+                var defaultIni = GamePlatformIni.DefaultPathFor(localAppData);
+                GamePlatformIni.Write(defaultIni, bootstrapUrl);
+                DnsInject.Log($"wrote GamePlatform.ini to {suffixIni} and default Saved {defaultIni}");
+            }
+            else DnsInject.Log($"wrote GamePlatform.ini to {suffixIni}");
+        }
 
         if (!version.IsSteam)
         {
             LauncherDiagnostics.Write("patch", $"client_paks enabled={settings.AllowClientPatchPaks}");
             ClientPatchSupport.DeployIfEnabled(folder, settings.AllowClientPatchPaks);
         }
-        else if (settings.AllowClientPatchPaks)
+        else if (settings.AllowClientPatchPaks && !token)
         {
             LauncherDiagnostics.Write("patch", "skipped on Steam copy");
             status(LauncherLoc.StatusPatchNotOnSteam);
         }
 
-        // A Steam copy must be started by Steam: -applaunch gives the client a fresh platform
-        // ticket (-lp). The cached arguments in appinfo.vdf can be stale (the client then stops at
-        // "Failed to retrieve Settings Server value [NP:0:0]"). Hosts/config redirection is applied
-        // before Steam starts the game; the Steam launch adds its own -saveddirsuffix=Steam.
-        if (version.IsSteam)
+        // A Steam copy is normally started by Steam: -applaunch gives the client a fresh platform ticket (-lp).
+        // The token launch drives the same login through the platform instead (see the direct start below).
+        if (!token && version.IsSteam)
         {
             LauncherDiagnostics.Write("launch-path", "steam -applaunch (DNS inject not used; hosts session only)");
             LauncherDiagnostics.Write("redirect", $"steam config_hosts={includeConfigHosts} (json={config.RedirectConfigHostsEnabled} auto=true)");
@@ -372,7 +401,7 @@ sealed class Workflow(ServerEntry server, LauncherSettings settings)
                     LauncherDiagnostics.LastUserFacingRedirectMessage ?? LauncherLoc.ErrRedirectHostsMissing);
             }
             status(LauncherLoc.StatusStartingGame);
-            var steamExe = Path.Combine(steam.Root, "steam.exe");
+            var steamExe = Path.Combine(steam?.Root ?? throw new LauncherException(LauncherLoc.ErrSteamCopyMissing), "steam.exe");
             if (!File.Exists(steamExe)) throw new LauncherException(LauncherLoc.ErrSteamCopyMissing);
             var startedAt = DateTime.Now;
             var launchArgs = $"-applaunch {SteamInstall.AppId}";
@@ -414,7 +443,7 @@ sealed class Workflow(ServerEntry server, LauncherSettings settings)
         var redirectMode = RedirectModeSelection.Resolve(settings.RedirectMode, config);
         LauncherDiagnostics.Write("redirect", $"mode={redirectMode} config_hosts={includeConfigHosts} (json={config.RedirectConfigHostsEnabled} auto={version.IsSteam}) target={config.ServerAddress}");
         LauncherDiagnostics.LogHostRedirectPlan("redirect-map", config.Server, includeConfigHosts);
-        if (RedirectModeSelection.PreferInject(settings.RedirectMode, config))
+        if (!token && RedirectModeSelection.PreferInject(settings.RedirectMode, config))
         {
             var dllPath = DnsInject.PrepareRedirectBundle(config.Server, includeConfigHosts);
             if (dllPath is not null)
@@ -441,7 +470,13 @@ sealed class Workflow(ServerEntry server, LauncherSettings settings)
         else LauncherDiagnostics.Write("redirect", "inject disabled by mode=hosts");
 
         status(LauncherLoc.StatusPointingHosts);
-        var hostsApplied = await EnsureHostsSessionAsync(folder, status, includeConfigHosts, ct);
+        // The token launch runs on the elevated host's own hosts block (it owns the nine NC hosts while it
+        // runs), so the launcher does not add a second block that the sink would remove on shutdown.
+        var hostsApplied = token
+            ? HostsFile.HasNcGuardBlock(await File.ReadAllTextAsync(HostsFile.SystemPath, ct))
+                || await EnsureHostsSessionAsync(folder, status, includeConfigHosts, ct)
+            : await EnsureHostsSessionAsync(folder, status, includeConfigHosts, ct);
+        if (token) LauncherDiagnostics.Write("hosts", hostsApplied ? "token launch: redirect active" : "token launch: no hosts block");
         LauncherDiagnostics.Write("process", $"start game.exe direct=true args={string.Join(' ', arguments)}");
         var started = Process.Start(info) ?? throw new LauncherException(LauncherLoc.ErrGameDidNotStart);
         LauncherDiagnostics.Write("process", $"game pid={started.Id} path={exe} via=direct-exe");
@@ -481,13 +516,46 @@ sealed class Workflow(ServerEntry server, LauncherSettings settings)
         return true;
     }
 
-    void LogPlayContext(ClientVersion version, string folder, SteamInstall steam)
+    /// <summary>
+    /// Hands the launch authorization to the host through its launch-authorization file (it mints the game ticket
+    /// from it per authn_token) and empties the client's GamePlatform.ini: with the hosts redirect the Settings
+    /// Server value comes from the sink, and an override there stops the client at NP:0:0.
+    /// </summary>
+    void WriteTokenLaunchFiles(string localAppData, string authorization)
+    {
+        if (config.LaunchAuthorizationFile is { } path)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path, JsonSerializer.Serialize(new { authorization, worldId = 1204 }));
+                LauncherDiagnostics.Write("token-launch", $"authorization file {path}");
+                DnsInject.Log($"token launch: wrote {path}");
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                throw new LauncherException(LauncherLoc.ErrLaunchAuthorizationFile(path, error.Message));
+            }
+        }
+        else LauncherDiagnostics.Write("token-launch", "no hostRuntime in launcher.json; the host cannot mint the ticket");
+        foreach (var ini in new[] { GamePlatformIni.PathFor(localAppData, config.SavedDirSuffix), GamePlatformIni.DefaultPathFor(localAppData) })
+        {
+            try
+            {
+                if (File.Exists(ini)) File.WriteAllText(ini, string.Empty);
+                DnsInject.Log($"token launch: cleared {ini}");
+            }
+            catch (IOException) { }
+        }
+    }
+
+    void LogPlayContext(ClientVersion version, string folder, SteamInstall? steam)
     {
         var exeRel = Build.Executable.Replace('/', '\\');
         var exe = Path.Combine(folder, exeRel);
         LauncherDiagnostics.Write("client", $"id={version.Id} kind={version.Kind} name={version.Name} path={folder}");
         LauncherDiagnostics.Write("client", $"exe={exe} file_version={LauncherPlatform.TryReadExeFileVersion(exe) ?? "unknown"}");
-        if (steam.FindApp() is { } app)
+        if (steam?.FindApp() is { } app)
             LauncherDiagnostics.Write("steam", $"folder={app.Folder} manifest={app.Manifest} buildid={app.BuildId}");
         LauncherDiagnostics.Write("server", $"address={config.ServerAddress} bootstrap_port={config.BootstrapPort} saved_suffix={config.SavedDirSuffix}");
         LauncherDiagnostics.Write("process", LauncherPlatform.DescribeElevation());

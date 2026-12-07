@@ -63,6 +63,14 @@ public static class LauncherLoc
     public static string StatusSigningIn => T("Signing in…", "Вход…");
     public static string SessionEndedSignInAgain => T("Your saved sign-in has ended. Sign in again.", "Сохранённый вход недействителен. Войдите снова.");
     public static string SignInToInstallUpdate => T("Sign in to install the update.", "Войдите, чтобы установить обновление.");
+    public static string LabelSavedAccounts => T("Accounts on this server", "Аккаунты на этом сервере");
+    public static string SavedAccountNew => T("Another account…", "Другой аккаунт…");
+    public static string SavedAccountSessionActive => T("The saved sign-in of this account is still valid.", "Сохранённый вход этого аккаунта ещё действителен.");
+    public static string LinkChangeAccount => T("Change account", "Сменить аккаунт");
+    public static string ErrSignInToPlay => T("Sign in to play: the launch uses your account.", "Войдите, чтобы играть: для запуска нужен ваш аккаунт.");
+    public static string ErrLaunchAuthorizationFile(string path, string detail) => T(
+        $"The host launch-authorization file could not be written ({path}): {detail}",
+        $"Не удалось записать файл launch-authorization для хоста ({path}): {detail}");
 
     public static string TotpTitle => T("Two-step verification", "Двухэтапный вход");
     public static string TotpIntro => T(

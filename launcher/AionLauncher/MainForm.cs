@@ -513,12 +513,47 @@ sealed class MainForm : Form
     {
         pageSignInMessage = message;
         Page(SignInStep, LauncherLoc.TitleSignIn, LauncherLoc.IntroSignInServer(workflow!.Config.Name));
+        // Accounts saved on this server: picking one switches to it (a kept sign-in still valid needs no password),
+        // signing in with a new name adds it to the list, so Play always uses the selected account.
+        var accounts = workflow.Profile.Accounts
+            .Select(a => a.Username)
+            .Where(u => u.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        TextBox username = null!;
+        TextBox password = null!;
+        Button signIn = null!;
+        if (accounts.Count > 0)
+        {
+            AddLabel(LauncherLoc.LabelSavedAccounts, muted: true).Margin = new Padding(0, 0, 0, S(4));
+            var pick = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, Width = ContentWidth,
+                BackColor = Input, ForeColor = Text1, Font = new Font("Segoe UI", 10.5F),
+                Margin = new Padding(0, 0, 0, S(8)), Cursor = Cursors.Hand,
+            };
+            pick.Items.Add(LauncherLoc.SavedAccountNew);
+            foreach (var name in accounts) pick.Items.Add(name);
+            var currentIndex = accounts.FindIndex(a => a.Equals(workflow.Profile.Username, StringComparison.OrdinalIgnoreCase));
+            pick.SelectedIndex = currentIndex >= 0 ? currentIndex + 1 : 0;
+            pick.SelectedIndexChanged += (_, _) =>
+            {
+                if (pick.SelectedIndex <= 0) { username.Clear(); password.Clear(); SetStatus(""); return; }
+                var name = accounts[pick.SelectedIndex - 1];
+                username.Text = name;
+                password.Clear();
+                var saved = workflow.Profile.FindAccount(name)?.Session();
+                SetStatus(saved is not null ? LauncherLoc.SavedAccountSessionActive : "");
+                ActiveControl = saved is not null ? signIn : password;
+            };
+            stack.Controls.Add(pick);
+        }
         AddLabel(LauncherLoc.LabelUsername);
-        var username = AddInput(); username.Text = workflow.Profile.Username ?? "";
+        username = AddInput(); username.Text = workflow.Profile.Username ?? "";
         AddLabel(LauncherLoc.LabelPassword);
-        var password = AddInput(password: true);
+        password = AddInput(password: true);
         var keep = AddCheck(LauncherLoc.KeepSignedIn, workflow.Profile.KeepSignedIn);
-        var signIn = AddButton(LauncherLoc.ButtonSignIn, primary: true, null, wide: true);
+        signIn = AddButton(LauncherLoc.ButtonSignIn, primary: true, null, wide: true);
         AddLink(LauncherLoc.LinkAccountHelp, () => Open(workflow.Config.AccountUrl));
         AddLink(LauncherLoc.LinkServersSaved(settings.Servers.Count), ShowServers);
         AcceptButton = signIn;
@@ -527,20 +562,32 @@ sealed class MainForm : Form
 
         signIn.Click += async (_, _) =>
         {
-            if (username.Text.Trim().Length == 0 || password.Text.Length == 0) { SetStatus(LauncherLoc.EnterUsernamePassword, error: true); return; }
+            var name = username.Text.Trim();
+            var saved = workflow.Profile.FindAccount(name)?.Session();
+            if (name.Length == 0 || (password.Text.Length == 0 && saved is null))
+            {
+                SetStatus(LauncherLoc.EnterUsernamePassword, error: true);
+                return;
+            }
             var ok = await RunAsync(async ct =>
             {
                 SetStatus(LauncherLoc.StatusSigningIn);
-                var result = await workflow.Account.SignInAsync(username.Text.Trim(), password.Text, keep.Checked, ct);
+                if (password.Text.Length == 0 && saved is not null)
+                {
+                    // Switching to an account whose kept sign-in is still valid: no password needed.
+                    if (!await workflow.Account.ResumeAsync(saved, ct)) throw new LauncherException(LauncherLoc.SessionEndedSignInAgain);
+                    workflow.Profile.SetActiveAccount(name, saved, workflow.Profile.FindAccount(name)?.SessionExpiresAt, keep.Checked);
+                    settings.Save();
+                    return;
+                }
+                var result = await workflow.Account.SignInAsync(name, password.Text, keep.Checked, ct);
                 password.Clear();
                 if (result.RequiresTotp)
                 {
-                    ShowTotpSignIn(result.ChallengeToken!, username.Text.Trim(), keep.Checked);
+                    ShowTotpSignIn(result.ChallengeToken!, name, keep.Checked);
                     return;
                 }
-                workflow.Profile.Username = username.Text.Trim();
-                workflow.Profile.KeepSignedIn = keep.Checked;
-                workflow.Profile.SetSession(keep.Checked ? workflow.Account.Token : null, workflow.Account.ExpiresAt);
+                workflow.Profile.SetActiveAccount(name, keep.Checked ? workflow.Account.Token : null, workflow.Account.ExpiresAt, keep.Checked);
                 settings.Save();
             }, username, password, keep, signIn);
             if (ok && workflow.Account.SignedIn) { SetStatus(""); await AfterSignInAsync(); }
@@ -575,9 +622,7 @@ sealed class MainForm : Form
             {
                 SetStatus(LauncherLoc.StatusSigningIn);
                 await current.Account.CompleteTotpAsync(challengeToken, code.Text.Trim(), recovery.Text.Trim(), ct);
-                current.Profile.Username = username;
-                current.Profile.KeepSignedIn = remember;
-                current.Profile.SetSession(remember ? current.Account.Token : null, current.Account.ExpiresAt);
+                current.Profile.SetActiveAccount(username, remember ? current.Account.Token : null, current.Account.ExpiresAt, remember);
                 settings.Save();
             }, code, recovery, submit);
             code.Clear();
@@ -928,9 +973,11 @@ sealed class MainForm : Form
         var who = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, S(14)) };
         var signedIn = new Label { AutoSize = true, ForeColor = Muted, Text = LauncherLoc.SignedInOnServer(current.Profile.Username ?? "", current.Config.Name), Margin = new Padding(0, S(2), S(6), 0) };
         var signOut = new LinkLabel { AutoSize = true, Text = LauncherLoc.LinkSignOut, LinkColor = Accent, ActiveLinkColor = Accent, Margin = new Padding(0, S(2), 0, 0) };
+        var changeAccount = new LinkLabel { AutoSize = true, Text = LauncherLoc.LinkChangeAccount, LinkColor = Accent, ActiveLinkColor = Accent, Margin = new Padding(0, S(2), S(10), 0) };
+        changeAccount.LinkClicked += (_, _) => ShowSignIn();
         var servers = new LinkLabel { AutoSize = true, Text = LauncherLoc.LinkChangeServer, LinkColor = Accent, ActiveLinkColor = Accent, Margin = new Padding(0, S(2), S(10), 0) };
         servers.LinkClicked += (_, _) => ShowServers();
-        who.Controls.AddRange([signedIn, signOut, servers]);
+        who.Controls.AddRange([signedIn, signOut, changeAccount, servers]);
         stack.Controls.Add(who);
         AddLabel(LauncherLoc.LabelClientVersion, muted: true, size: 9F).Margin = new Padding(0, 0, 0, S(4));
         var versions = ClientVersions.All(current.Config);
@@ -973,7 +1020,7 @@ sealed class MainForm : Form
         foreach (var button in new[] { verify, repair, openLogs, copyDiag, uninstall }) { button.Width = S(150); button.Height = S(34); }
         tools.Controls.AddRange([verify, repair, openLogs, copyDiag, uninstall]);
         stack.Controls.Add(tools);
-        Control[] all = [play, verify, repair, openLogs, copyDiag, uninstall, signOut, servers, versionBox];
+        Control[] all = [play, verify, repair, openLogs, copyDiag, uninstall, signOut, changeAccount, servers, versionBox];
 
         signOut.LinkClicked += async (_, _) =>
         {
@@ -986,7 +1033,8 @@ sealed class MainForm : Form
         {
             settings.AllowClientPatchPaks = patchPaks.Checked;
             settings.Save();
-            if ((steam ??= Workflow.FindSteam()) is not { } found) { ShowNoSteam(); return; }
+            var found = steam ??= Workflow.FindSteam();
+            if (!current.Config.TokenLaunchEnabled && found is null) { ShowNoSteam(); return; }
             var ok = await RunAsync(async ct =>
             {
                 using var game = await current.PlayAsync(found, s => SetStatus(s), ProgressReporter(), ct);
