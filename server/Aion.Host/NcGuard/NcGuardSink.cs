@@ -297,6 +297,20 @@ public sealed class NcGuardSink : BackgroundService
             response = rule.Body;
             status = rule.Status;
         }
+        else if (host is "lagavulin.ncsoft.com" or "atp-json.ncsoft.com"
+            && context.Request.Method == "GET"
+            && (pathOnly.EndsWith("/def.ec", StringComparison.Ordinal) || pathOnly.EndsWith("/def.ec.key", StringComparison.Ordinal))
+            && rules.FirstOrDefault(r => r.Path is { } p
+                && (p.EndsWith("/def.ec", StringComparison.Ordinal) || p.EndsWith("/def.ec.key", StringComparison.Ordinal))) is { } settingsKeyRule)
+        {
+            // The settings-server key path carries a per-launch GUID (the fixture holds the captured Steam-mode one);
+            // serve the same captured key to any GUID so a non-Steam launch passes the Settings Server fetch.
+            response = settingsKeyRule.Body;
+            status = settingsKeyRule.Status;
+            contentTypeOverride = settingsKeyRule.ContentType;
+            logger.LogInformation("NCGuard settings key served for {Host} {Path} from the fixture rule {RulePath}",
+                host, pathOnly, settingsKeyRule.Path);
+        }
         else if (string.Equals(host, "nccr-api.global.nc.com", StringComparison.OrdinalIgnoreCase)
             && pathOnly.StartsWith("/cr/", StringComparison.Ordinal)
             && context.Request.Method is "GET" or "POST" or "HEAD")

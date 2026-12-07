@@ -99,6 +99,27 @@ public sealed class PlatformResponses
     public byte[]? Geolocation { get; private init; }
     public string? LaunchAuthorization { get; private init; }
 
+    /// <summary>The launch-authorisation file path, re-read for every authn_token so the launcher can hand over a
+    /// fresh code (the account host issues them per launch, and a code's game ticket is consumed by the login port).</summary>
+    public string? LaunchAuthorizationFile { get; init; }
+
+    /// <summary>Current launch authorisation from the file, or null when absent/invalid.</summary>
+    public string? FreshLaunchAuthorization()
+    {
+        if (LaunchAuthorizationFile is not { Length: > 0 } path) return null;
+        try
+        {
+            var raw = File.ReadAllBytes(path);
+            var value = raw.Length <= 4096 ? JsonNode.Parse(raw)?.AsObject() : null;
+            var authorization = value?["authorization"]?.GetValue<string>();
+            if (authorization is { Length: 64 } && authorization.All(char.IsAsciiHexDigit)
+                && value?["worldId"]?.GetValue<int>() == 1204)
+                return authorization;
+        }
+        catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException) { }
+        return null;
+    }
+
     public static PlatformResponses Load(PlatformOptions options, int? loginPort, int? chatPort) =>
         Load(options, new NetworkOptions(), options.Port ?? 8087, loginPort, chatPort);
 
@@ -186,6 +207,9 @@ public sealed class PlatformResponses
             steam["external_account"] = ExternalAccount(fields["user_id"]!.GetValue<string>(), fields["user_name"]!.GetValue<string>());
             steam["login_type"] = "steam";
             steam["auth_provider_code"] = "steam";
+            // The token login parser requires both "session" and "login_session_id"; without the id the client
+            // aborts with NP:1136:100109 ("Failed to get session or login_session_id field").
+            steam["login_session_id"] = fields["session"]!.GetValue<string>();
             steamLogin = Encoding.UTF8.GetBytes(steam.ToJsonString(Plain));
         }
         var authn = session is null ? null : StringField(Fixture("authn-response.candidate.json"), "authn_token", 4096);
@@ -206,6 +230,7 @@ public sealed class PlatformResponses
             loginPort = loginPort, chatPort = chatPort,
             Key = keyResponse, Policy = policy, Maintenance = maintenance, Session = session, SessionId = sessionId, SteamLogin = steamLogin, UserCredentials = userCredentials, GameAccountId = gameAccountId,
             Authn = authn, SecondaryStart = start, SecondaryFinish = finish, LaunchAuthorization = launch,
+            LaunchAuthorizationFile = options.LaunchAuthorizationFile,
             Geolocation = options.GeolocationFile is { } geo ? File.ReadAllBytes(geo) : null,
         };
     }
@@ -501,6 +526,10 @@ public static partial class PlatformBootstrapEndpoints
     }
 
     static readonly byte[] NotReady = """{"local_probe":true,"ready":false}"""u8.ToArray();
+
+    /// <summary>Caps a traced request/response body so one large payload cannot flood the request log.</summary>
+    static string? TraceTruncate(string? value, int max) =>
+        value is null || value.Length <= max ? value : value[..max] + "…";
     static readonly string[] Known = ["/MobileAppConfigSdk/app/key", "/MobileAppConfigSdk/app/policy", "/local-api-gate", "/local-login-web", "/local-login-api"];
 
     /// <summary>
@@ -625,7 +654,22 @@ public static partial class PlatformBootstrapEndpoints
                 code = prefixed.Groups[1].Value;
                 path = prefixed.Groups[2].Success ? prefixed.Groups[2].Value : "/";
             }
+            // The client appends a trailing slash to some MobileAppConfigSdk routes (/app/policy/), which the
+            // exact-match bootstrap routes would miss and answer 503 — the client then stops at
+            // "Failed to retrieve Settings Server value [NP:0:0]". No route needs the slash, so drop one.
+            if (path.Length > 1 && path[^1] == '/') path = path.TrimEnd('/');
             var method = request.Method;
+            // Trace-only instrumentation (reverted server + this block): record what the client sends so the
+            // working Steam flow can be compared with the token flow. Buffers and rewinds the body for the
+            // gate branches below.
+            string? requestBody = null;
+            if (method is "POST" or "PUT" or "PATCH" && request.ContentLength is > 0 and <= 262144)
+            {
+                request.EnableBuffering();
+                using (var bodyReader = new StreamReader(request.Body, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true))
+                    requestBody = await bodyReader.ReadToEndAsync();
+                request.Body.Position = 0;
+            }
             // The CA's CRL over plain HTTP: strict verifiers fetch it while validating the config-host
             // leaf, so the list must not require TLS (which would need the very certificate being checked).
             if (method == "GET" && path == "/pki/ca-root.crl" && ncGuardSink?.CrlDer is { } crlBytes)
@@ -684,19 +728,57 @@ public static partial class PlatformBootstrapEndpoints
             if ((method == "GET" || method == "HEAD") && path == Known[0] && responses.Key is { } key) reply = (200, key);
             else if ((method == "GET" || method == "HEAD") && path == Known[1] && responses.PolicyFor(code) is { } policy) reply = (200, policy);
             else if (method == "POST" && path == "/MobileAppConfigSdk/app/policy/maintenance" && responses.Maintenance is { } maintenance) reply = (200, maintenance);
+            else if (method == "POST" && path == "/local-api-gate/sessions/v1.0/sessions" && responses.Session is { } sessionFixture)
+            {
+                // Token login continues with a game-session creation (body: login_session_id from the token reply).
+                // The stock host had no route here, so the client stopped with NP:1136:100128:503. Answer with the
+                // session object the SDK expects, carrying the game ticket as authnToken like the token reply does.
+                var body = await ReadJson(request);
+                var loginSessionId = body?["login_session_id"]?.GetValue<string>();
+                if (JsonNode.Parse(sessionFixture) is JsonObject sessionJson)
+                {
+                    if (loginSessionId is { Length: > 0 }) sessionJson["login_session_id"] = loginSessionId;
+                    if (responses.FreshLaunchAuthorization() is { } authorization
+                        && await Redeem(authorization) is { } ticket
+                        && JsonNode.Parse(ticket)?["data"]?.GetValue<string>() is { Length: > 0 } ticketValue)
+                        sessionJson["authnToken"] = ticketValue;
+                    sessionJson["authProviderCode"] = "steam";
+                    reply = (200, Encoding.UTF8.GetBytes(sessionJson.ToJsonString(PlatformResponses.Plain)));
+                }
+                else reply = (200, sessionFixture);
+            }
             else if (method == "POST" && path == "/local-api-gate/sessions/v1.0/authn_token")
             {
                 // The launch code, else the launcher's file (development), else this address's pending launch.
                 // A launcher launch must win over the recorded fixture token: the fixture token is a placeholder
                 // and is not in auth.game_tickets, so the login port rejects it.
-                var launch = code ?? responses.LaunchAuthorization ?? pairing?.Resolve(context.Connection.RemoteIpAddress);
+                var launch = code ?? responses.FreshLaunchAuthorization() ?? responses.LaunchAuthorization ?? pairing?.Resolve(context.Connection.RemoteIpAddress);
                 if (launch is not null)
                     reply = await Redeem(launch) is { } token ? (200, token) : (401, """{"error":"Launch authorization rejected"}"""u8.ToArray());
                 else if (responses.Authn is { } authn) reply = (200, authn);
             }
             // Steam token login (the client's route when the policy says SteamShowOnlySteamLogin): answered with the same login
             // session object as a session lookup (CANDIDATE: the official reply is unrecorded; the Steam ticket in the body is not read).
-            else if (method == "POST" && path == "/local-api-gate/sessions/v1.0/login_sessions;token" && responses.SteamLogin is { } steamSession) reply = (200, steamSession);
+            else if (method == "POST" && path == "/local-api-gate/sessions/v1.0/login_sessions;token" && responses.SteamLogin is { } steamSession)
+            {
+                // The token-login reply must carry the game ticket under "authnToken" (the client's parsers
+                // sub_147C182E0 / sub_147C3BC20 read exactly that camelCase name) and "authProviderCode"; the SDK then
+                // sends that ticket to the login port as its authn_token. The request's authn_token is this host's
+                // launch authorization, so redeem it here exactly like the authn_token endpoint does.
+                var body = await ReadJson(request);
+                var authorization = body?["authn_token"]?.GetValue<string>();
+                var ticket = authorization is { Length: 64 } ? await Redeem(authorization) : null;
+                if (JsonNode.Parse(steamSession) is JsonObject sessionJson)
+                {
+                    if (ticket is not null && JsonNode.Parse(ticket)?["data"]?.GetValue<string>() is { Length: > 0 } ticketValue)
+                        sessionJson["authnToken"] = ticketValue;
+                    sessionJson["authProviderCode"] = "steam";
+                    if (sessionJson["login_session_id"] is null && sessionJson["session"]?.GetValue<string>() is { Length: > 0 } sessionValue)
+                        sessionJson["login_session_id"] = sessionValue;
+                    reply = (200, Encoding.UTF8.GetBytes(sessionJson.ToJsonString(PlatformResponses.Plain)));
+                }
+                else reply = (200, steamSession);
+            }
             else if (method == "POST" && path == "/local-login-api/account/private-id")
             {
                 var gpaToken = request.Query["token"].ToString();
@@ -792,6 +874,8 @@ public static partial class PlatformBootstrapEndpoints
                 string? responseBody = null;
                 if (reply.Status == 503 && reply.Body.AsSpan().SequenceEqual(NotReady))
                     responseBody = System.Text.Encoding.UTF8.GetString(reply.Body);
+                else if (path.StartsWith("/local-api-gate/", StringComparison.Ordinal) && reply.Status == 200)
+                    responseBody = TraceTruncate(System.Text.Encoding.UTF8.GetString(reply.Body), 8000);
                 else if (path.StartsWith("/local-api-gate/virtual_currency/", StringComparison.Ordinal) && reply.Status == 200)
                     responseBody = System.Text.Encoding.UTF8.GetString(reply.Body);
                 var isMobileAppConfig = path.StartsWith("/MobileAppConfigSdk", StringComparison.Ordinal);
@@ -801,6 +885,8 @@ public static partial class PlatformBootstrapEndpoints
                     query = path.StartsWith("/local-api-gate", StringComparison.Ordinal) || isMobileAppConfig
                         ? request.QueryString.Value : null,
                     headers = isMobileAppConfig ? CaptureRequestHeaders(request) : null,
+                    request_body = path.StartsWith("/local-api-gate", StringComparison.Ordinal) || isMobileAppConfig
+                        ? TraceTruncate(requestBody, 8000) : null,
                     route_family = family, launch_code = code is not null, response_status = reply.Status,
                     response_body = responseBody,
                 });
